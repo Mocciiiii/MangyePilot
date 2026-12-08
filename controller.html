@@ -1,0 +1,1029 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MangyePilot · 控制端</title>
+<style>
+  :root {
+    --bg: #f4f7fb;
+    --surface: #ffffff;
+    --surface-2: #f7f9fc;
+    --border: #e5eaf2;
+    --text: #1f2a3d;
+    --muted: #98a2b3;
+    --accent: #2f7cf6;
+    --accent-hover: #1f6be0;
+    --accent-soft: #eaf2ff;
+    --success: #22c55e;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    --shadow: 0 10px 34px rgba(31, 60, 110, .10);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+  }
+  header {
+    height: 58px; flex-shrink: 0; display: flex; align-items: center; gap: 14px;
+    padding: 0 20px; background: var(--surface); border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 600; white-space: nowrap; }
+  .brand .whale {
+    width: 30px; height: 30px; border-radius: 9px; color: #fff; font-size: 17px;
+    background: linear-gradient(135deg, #5aa6ff, var(--accent));
+    display: flex; align-items: center; justify-content: center;
+  }
+  .brand em { font-style: normal; font-weight: 400; color: var(--muted); font-size: 12px; }
+  .status {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 12px; color: var(--muted); padding: 5px 12px;
+    border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border);
+  }
+  .status .dot { width: 7px; height: 7px; border-radius: 50%; background: #c3ccd9; }
+  .status.online { background: #eafaf1; border-color: #cfeedd; color: #16803c; }
+  .status.online .dot { background: var(--success); box-shadow: 0 0 0 3px rgba(34,197,94,.16); }
+  .status.error .dot { background: var(--danger); }
+  header .spacer { flex: 1; }
+  header .fp { font-size: 11px; color: #a3adbd; font-family: ui-monospace, Consolas, monospace; }
+
+  main { flex: 1; display: flex; min-height: 0; }
+
+  /* 侧栏 */
+  aside {
+    width: 292px; flex-shrink: 0; background: var(--surface);
+    border-right: 1px solid var(--border); padding: 18px 16px;
+    overflow-y: auto; display: flex; flex-direction: column; gap: 16px;
+  }
+  .side-title {
+    font-size: 12px; color: var(--muted); margin: 2px 2px 10px;
+    display: flex; align-items: center; gap: 7px;
+  }
+  .side-title::before { content: ""; width: 3px; height: 12px; border-radius: 2px; background: var(--accent); }
+  .field label { display: block; font-size: 12px; color: #667085; margin-bottom: 6px; }
+  .field input {
+    width: 100%; padding: 10px 12px; border-radius: 9px;
+    background: var(--surface-2); border: 1px solid var(--border);
+    color: var(--text); font-size: 13px; outline: none; transition: .18s;
+  }
+  #keyInput { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .field input:focus {
+    border-color: var(--accent); background: #fff;
+    box-shadow: 0 0 0 3px rgba(47,124,246,.12);
+  }
+  .link-btn {
+    background: none; border: none; color: var(--accent);
+    font-size: 12px; padding: 7px 0 0; cursor: pointer;
+  }
+  .link-btn:hover { text-decoration: underline; }
+  .hint { font-size: 11px; color: var(--muted); line-height: 1.6; margin-top: 6px; }
+  .hint code { color: var(--accent); background: var(--accent-soft); padding: 1px 4px; border-radius: 4px; }
+  button { cursor: pointer; font-family: inherit; }
+  .btn {
+    width: 100%; padding: 11px; border: none; border-radius: 9px;
+    font-size: 13px; font-weight: 600; transition: .18s;
+  }
+  .btn-primary { background: var(--accent); color: #fff; box-shadow: 0 4px 12px rgba(47,124,246,.22); }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-primary:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+  .btn-ghost { background: #fff; color: var(--text); border: 1px solid var(--border); }
+  .btn-ghost:hover { background: var(--surface-2); border-color: #d3dce8; }
+  .btn-danger { background: #fff; color: var(--danger); border: 1px solid #f7cdcd; }
+  .btn-danger:hover { background: #fff5f5; }
+  .btn-danger:disabled { opacity: .4; cursor: not-allowed; }
+  .divider { height: 1px; background: var(--border); }
+  .kv { display: flex; justify-content: space-between; font-size: 12px; padding: 6px 2px; }
+  .kv .k { color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .kv .v { font-family: ui-monospace, Consolas, monospace; color: #344054; }
+  .slider-head {
+    display: flex; justify-content: space-between; font-size: 12px;
+    color: #667085; margin: 8px 2px 0;
+  }
+  .slider-head b { color: var(--accent); font-weight: 600; font-family: ui-monospace, Consolas, monospace; }
+  input[type=range] { width: 100%; accent-color: var(--accent); margin: 6px 0 2px; }
+  .log {
+    font-size: 11px; line-height: 1.7; color: var(--muted);
+    max-height: 118px; overflow-y: auto; background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px;
+  }
+  .log .ok { color: #16803c; }
+  .log .err { color: var(--danger); }
+  .log .warn { color: var(--warn); }
+
+  /* 屏幕区 */
+  .screen-wrap {
+    flex: 1; min-width: 0; display: flex; flex-direction: column;
+    padding: 18px 20px; gap: 12px; position: relative; overflow: hidden;
+  }
+  .session-banner {
+    display: none; align-items: center; gap: 10px; padding: 10px 14px;
+    background: var(--accent-soft); border: 1px solid #d5e6ff;
+    border-radius: 10px; font-size: 13px; color: #1e5fbf;
+  }
+  .session-banner.show { display: flex; }
+  .session-banner .pulse {
+    width: 8px; height: 8px; border-radius: 50%; background: var(--success);
+    box-shadow: 0 0 0 4px rgba(34,197,94,.15);
+  }
+  .session-banner b { font-weight: 600; }
+  .session-banner .spacer { flex: 1; }
+  .session-banner .badge {
+    font-size: 11px; color: #5b7fb5; background: #fff;
+    border: 1px solid #d5e6ff; border-radius: 999px; padding: 3px 10px;
+  }
+  .stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; position: relative; }
+  .placeholder { text-align: center; color: var(--muted); }
+  .placeholder .art {
+    width: 106px; height: 106px; margin: 0 auto 16px; border-radius: 26px;
+    background: linear-gradient(135deg, #eaf2ff, #f7faff); border: 1px solid #dbe8ff;
+    display: flex; align-items: center; justify-content: center; font-size: 46px; color: var(--accent);
+  }
+  .placeholder h2 { font-size: 17px; color: #344054; margin: 0 0 8px; font-weight: 600; }
+  .placeholder p { font-size: 13px; margin: 0; color: var(--muted); }
+  #screen {
+    max-width: 100%; max-height: 100%; background: #000; border-radius: 10px;
+    cursor: none; object-fit: contain; display: none;
+    box-shadow: 0 10px 36px rgba(16,32,64,.22);
+  }
+  #screen:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* 本地虚拟光标：进入画面即显示，零延迟跟随，位置与点击一致 */
+  #virtualCursor {
+    position: fixed; left: 0; top: 0; width: 24px; height: 30px;
+    pointer-events: none; z-index: 10000; display: none;
+    will-change: transform;
+    filter: drop-shadow(0 1px 2px rgba(0,0,0,.55));
+  }
+  .toolbar {
+    display: none; align-items: center; gap: 6px; padding: 7px 10px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 11px; box-shadow: var(--shadow);
+  }
+  .toolbar.show { display: flex; }
+  .tool {
+    flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px;
+    min-width: 62px; padding: 6px 8px; border: none; border-radius: 8px;
+    background: transparent; color: #667085; font-size: 11px;
+    width: auto; transition: .15s;
+  }
+  .tool:hover { background: var(--surface-2); color: var(--accent); }
+  .tool.active { background: var(--accent-soft); color: var(--accent); }
+  .tool svg {
+    width: 18px; height: 18px; stroke: currentColor; fill: none;
+    stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+  }
+  .tool-sep { width: 1px; height: 28px; background: var(--border); margin: 0 2px; }
+  .tool-stats {
+    margin-left: auto; display: flex; gap: 14px; font-size: 11px;
+    color: var(--muted); font-family: ui-monospace, Consolas, monospace;
+  }
+  .tool-stats b { color: #344054; font-weight: 600; }
+  .screen-wrap:fullscreen { background: #0b1020; padding: 16px; }
+
+  @media (max-width: 760px) {
+    main { flex-direction: column; }
+    aside { width: 100%; border-right: none; border-bottom: 1px solid var(--border); max-height: 42vh; }
+    .tool-stats { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand"><span class="whale">🐳</span>MangyePilot <em>· 控制端</em></div>
+  <div class="status" id="status"><span class="dot"></span><span id="statusText">未连接</span></div>
+  <div class="spacer"></div>
+  <div class="fp" id="fpText"></div>
+</header>
+
+<main>
+  <aside>
+    <div>
+      <div class="side-title">连接设备</div>
+      <div class="field">
+        <label>对方地址</label>
+        <input id="host" type="text" value="" placeholder="例如 192.168.1.8:8765" autocomplete="off">
+      </div>
+      <div class="field" style="margin-top:12px">
+        <label>访问密钥</label>
+        <input id="keyInput" type="password" placeholder="粘贴 64 位密钥" autocomplete="off">
+        <div style="display:flex;align-items:center;gap:14px">
+          <button class="link-btn" id="useLocalKey">使用本机密钥</button>
+          <button class="link-btn" id="clearSaved" style="color:var(--muted)">清除记录</button>
+        </div>
+        <div class="hint">地址和密钥会保存在这台电脑的浏览器里，下次打开自动填好。公用电脑用完请点「清除记录」。</div>
+      </div>
+      <button class="btn btn-primary" id="connectBtn" style="margin-top:14px">连接设备</button>
+      <button class="btn btn-danger" id="disconnectBtn" disabled style="margin-top:8px">断开连接</button>
+    </div>
+
+    <div class="divider"></div>
+
+    <div>
+      <div class="side-title">会话信息</div>
+      <div class="kv"><span class="k">密钥指纹</span><span class="v" id="infoFp">—</span></div>
+      <div class="kv"><span class="k">远端屏幕</span><span class="v" id="infoScreen">—</span></div>
+      <div class="kv"><span class="k">实际帧率</span><span class="v" id="infoFps">— fps</span></div>
+      <div class="kv"><span class="k">延迟</span><span class="v" id="infoPing">— ms</span></div>
+      <div class="kv"><span class="k">捕获后端</span><span class="v" id="infoBackend">—</span></div>
+    </div>
+
+    <div>
+      <div class="side-title">性能调节</div>
+      <div class="slider-head"><span>目标帧率</span><b id="fpsLabel">60</b></div>
+      <input type="range" id="fpsRange" min="1" max="120" value="60">
+      <div class="hint">拖动即时生效，无需重连。DXGI 模式下可达 60fps+</div>
+      <div class="slider-head"><span>画质</span><b id="qualityLabel">72</b></div>
+      <input type="range" id="qualityRange" min="30" max="95" value="72">
+      <div class="hint">画质越低帧率越高、流量越小</div>
+    </div>
+
+    <div>
+      <div class="side-title">日志</div>
+      <div class="log" id="log"></div>
+    </div>
+  </aside>
+
+  <div class="screen-wrap" id="screenWrap">
+    <div class="session-banner" id="sessionBanner">
+      <span class="pulse"></span>
+      <b>被控中</b>
+      <span>正在控制 <span id="peerName">远端设备</span></span>
+      <span class="spacer"></span>
+      <span class="badge">AES-256-GCM 加密</span>
+    </div>
+
+    <div class="stage">
+      <div class="placeholder" id="placeholder">
+        <div class="art">🖥️</div>
+        <h2>连接一台设备</h2>
+        <p>在左侧填入对方控制台显示的地址与密钥</p>
+      </div>
+      <img id="screen" alt="remote screen" tabindex="0">
+      <!-- 本地虚拟光标：SVG 箭头，跟随鼠标即时移动 -->
+      <svg id="virtualCursor" viewBox="0 0 24 30" xmlns="http://www.w3.org/2000/svg">
+        <path d="M2 1 L2 24 L7.5 18.5 L11 27 L14.5 25.5 L11 17 L19 17 Z"
+              fill="#fff" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/>
+      </svg>
+    </div>
+
+    <div class="toolbar" id="toolbar">
+      <button class="tool" id="keyCtrlAltDel" title="Ctrl + Alt + Delete">
+        <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h12"/></svg>
+        <span>Ctrl+Alt+Del</span>
+      </button>
+      <button class="tool" id="keyWin" title="Windows 键">
+        <svg viewBox="0 0 24 24"><path d="M4 6.5 10 5.5V11H4zM11 5.2 20 4v7h-9zM4 12h6v5.5L4 16.5zM11 12h9v7l-9-1.2z"/></svg>
+        <span>Win</span>
+      </button>
+      <button class="tool" id="keyTab" title="切换窗口">
+        <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M8 9h8M8 13h5"/></svg>
+        <span>Alt+Tab</span>
+      </button>
+      <span class="tool-sep"></span>
+      <button class="tool" id="watchBtn" title="只看不操作">
+        <svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/></svg>
+        <span>观看模式</span>
+      </button>
+      <button class="tool" id="fullscreenBtn" title="全屏显示">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+        <span>全屏</span>
+      </button>
+      <button class="tool" id="refreshBtn" title="请求新画面">
+        <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+        <span>刷新</span>
+      </button>
+      <span class="tool-stats">
+        <span>帧率 <b id="infoFpsSmall">—</b></span>
+        <span>延迟 <b id="infoPingSmall">—</b></span>
+        <span><b id="sizeText">—</b></span>
+      </span>
+    </div>
+  </div>
+</main>
+
+<script>
+"use strict";
+
+// ---------- DOM ----------
+const $ = id => document.getElementById(id);
+const hostInput   = $("host");
+const keyInput    = $("keyInput");
+const connectBtn  = $("connectBtn");
+const disconnectBtn = $("disconnectBtn");
+const statusEl    = $("status");
+const statusText  = $("statusText");
+const fpText      = $("fpText");
+const infoFp      = $("infoFp");
+const infoScreen  = $("infoScreen");
+const infoFps     = $("infoFps");
+const infoPing    = $("infoPing");
+const infoBackend = $("infoBackend");
+const placeholder = $("placeholder");
+const screenImg   = $("screen");
+const virtualCursor = $("virtualCursor");
+const toolbar     = $("toolbar");
+const sizeText    = $("sizeText");
+const logEl       = $("log");
+const fpsRange    = $("fpsRange");
+const fpsLabel    = $("fpsLabel");
+const qualityRange = $("qualityRange");
+const qualityLabel = $("qualityLabel");
+const sessionBanner = $("sessionBanner");
+const peerName = $("peerName");
+const watchBtn = $("watchBtn");
+const fullscreenBtn = $("fullscreenBtn");
+const infoFpsSmall = $("infoFpsSmall");
+const infoPingSmall = $("infoPingSmall");
+
+let ws = null;
+let cryptoKey = null;
+let keyBytes = null;
+let connected = false;
+let remoteScreen = { width: 0, height: 0 };
+let frameCount = 0;
+let lastFpsTime = 0;
+let pingTimer = null;
+let watchMode = false;
+
+// ---------- 日志 ----------
+function log(msg, cls = "") {
+  const t = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+  const line = document.createElement("div");
+  line.innerHTML = `[${t}] <span class="${cls}">${msg}</span>`;
+  logEl.appendChild(line);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function setStatus(state, text) {
+  statusEl.className = "status" + (state ? " " + state : "");
+  statusText.textContent = text;
+}
+
+function setFpsText(text) {
+  infoFps.textContent = text;
+  infoFpsSmall.textContent = text;
+}
+function setPingText(text) {
+  infoPing.textContent = text;
+  infoPingSmall.textContent = text;
+}
+
+// ---------- 纯 JS AES-256-GCM（不依赖 Web Crypto，HTTP 局域网可用）----------
+// AES S-Box
+const SBOX = new Uint8Array([
+0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
+0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,
+0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,
+0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,
+0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,
+0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,
+0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,
+0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,
+0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16
+]);
+
+function xtime(a) { return ((a << 1) ^ ((a & 0x80) ? 0x1b : 0)) & 0xff; }
+
+function expandKey(key) {
+  const words = [];
+  for (let i = 0; i < 8; i++) words.push([key[4*i], key[4*i+1], key[4*i+2], key[4*i+3]]);
+  let rcon = 1;
+  for (let i = 8; i < 60; i++) {
+    let t = words[i-1].slice();
+    if (i % 8 === 0) {
+      t = [t[1], t[2], t[3], t[0]].map(b => SBOX[b]);
+      t[0] ^= rcon; rcon = xtime(rcon);
+    } else if (i % 8 === 4) {
+      t = t.map(b => SBOX[b]);
+    }
+    words.push(words[i-8].map((b, j) => b ^ t[j]));
+  }
+  return words;
+}
+
+function aesEncryptBlock(w, block) {
+  const s = Array.from(block);
+  const addRoundKey = r => { for (let i=0;i<16;i++) s[i] ^= w[4*r + (i>>2)][i & 3]; };
+  addRoundKey(0);
+  for (let r = 1; r < 14; r++) {
+    for (let i=0;i<16;i++) s[i] = SBOX[s[i]];
+    // ShiftRows
+    let t = s.slice();
+    for (let col=0;col<4;col++) {
+      s[4*col+0] = t[4*col+0]; s[4*col+1] = t[4*((col+1)%4)+1];
+      s[4*col+2] = t[4*((col+2)%4)+2]; s[4*col+3] = t[4*((col+3)%4)+3];
+    }
+    // MixColumns
+    for (let c=0;c<4;c++) {
+      const i=4*c, a0=s[i],a1=s[i+1],a2=s[i+2],a3=s[i+3];
+      s[i]   = xtime(a0) ^ (xtime(a1)^a1) ^ a2 ^ a3;
+      s[i+1] = a0 ^ xtime(a1) ^ (xtime(a2)^a2) ^ a3;
+      s[i+2] = a0 ^ a1 ^ xtime(a2) ^ (xtime(a3)^a3);
+      s[i+3] = (xtime(a0)^a0) ^ a1 ^ a2 ^ xtime(a3);
+    }
+    addRoundKey(r);
+  }
+  for (let i=0;i<16;i++) s[i] = SBOX[s[i]];
+  let t = s.slice();
+  for (let col=0;col<4;col++) {
+    s[4*col+0] = t[4*col+0]; s[4*col+1] = t[4*((col+1)%4)+1];
+    s[4*col+2] = t[4*((col+2)%4)+2]; s[4*col+3] = t[4*((col+3)%4)+3];
+  }
+  addRoundKey(14);
+  return Uint8Array.from(s);
+}
+
+function gfMul(x, y) {
+  const z = new Uint8Array(16); const v = y.slice();
+  for (let i=0;i<128;i++) {
+    if ((x[i>>3] >> (7-(i&7))) & 1) for (let j=0;j<16;j++) z[j] ^= v[j];
+    const lsb = v[15] & 1;
+    for (let j=15;j>0;j--) v[j] = (v[j]>>1) | ((v[j-1]&1)<<7);
+    v[0] >>= 1; if (lsb) v[0] ^= 0xe1;
+  }
+  return z;
+}
+
+function ghash(H, data, aadLen = 0) {
+  const Y = new Uint8Array(16);
+  const blocks = [];
+  for (let i=0;i<data.length;i+=16) {
+    const blk = new Uint8Array(16);
+    blk.set(data.subarray(i, i+16));
+    blocks.push(blk);
+  }
+  // GCM 要求最后追加 64位AAD长度 || 64位密文长度(bit)
+  const lenBlk = new Uint8Array(16);
+  const cBits = BigInt(data.length) * 8n;
+  const aBits = BigInt(aadLen) * 8n;
+  for (let i=0;i<8;i++) {
+    lenBlk[7-i] = Number((aBits >> BigInt(i*8)) & 0xffn);
+    lenBlk[15-i] = Number((cBits >> BigInt(i*8)) & 0xffn);
+  }
+  blocks.push(lenBlk);
+  for (const blk of blocks) {
+    for (let j=0;j<16;j++) Y[j] ^= blk[j];
+    Y.set(gfMul(Y, H));
+  }
+  return Y;
+}
+
+function inc32(c) { let carry=1; for (let i=15;i>=12 && carry;i--) { const v=c[i]+carry; c[i]=v&0xff; carry=v>>8; } }
+
+function ctrCrypt(w, j0, data) {
+  const out = new Uint8Array(data.length); const c = j0.slice();
+  for (let off=0; off<data.length; off+=16) {
+    inc32(c); const ks = aesEncryptBlock(w, c);
+    for (let i=0;i<Math.min(16, data.length-off);i++) out[off+i] = data[off+i] ^ ks[i];
+  }
+  return out;
+}
+
+function gcmEncrypt(key, iv, plaintext) {
+  const w = expandKey(key);
+  const H = aesEncryptBlock(w, new Uint8Array(16));
+  const J0 = new Uint8Array(16); J0.set(iv); J0[15] = 1;
+  const C = ctrCrypt(w, J0, plaintext);
+  const S = ghash(H, C);
+  const T = aesEncryptBlock(w, J0);
+  for (let i=0;i<16;i++) T[i] ^= S[i];
+  const out = new Uint8Array(C.length + 16);
+  out.set(C); out.set(T, C.length);
+  return out;
+}
+
+function gcmDecrypt(key, iv, data) {
+  if (data.length < 16) throw new Error("密文太短");
+  const C = data.subarray(0, data.length-16);
+  const tag = data.subarray(data.length-16);
+  const w = expandKey(key);
+  const H = aesEncryptBlock(w, new Uint8Array(16));
+  const J0 = new Uint8Array(16); J0.set(iv); J0[15] = 1;
+  const S = ghash(H, C);
+  const T = aesEncryptBlock(w, J0);
+  for (let i=0;i<16;i++) T[i] ^= S[i];
+  let diff = 0; for (let i=0;i<16;i++) diff |= tag[i] ^ T[i];
+  if (diff !== 0) throw new Error("认证标签校验失败（密钥错误或数据被篡改）");
+  return ctrCrypt(w, J0, C);
+}
+
+function hexToBytes(hex) {
+  hex = hex.trim().replace(/\s/g, "");
+  if (hex.length !== 64 || !/^[0-9a-fA-F]+$/.test(hex)) {
+    throw new Error("密钥必须是 64 位十六进制字符");
+  }
+  const arr = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) arr[i] = parseInt(hex.substr(i * 2, 2), 16);
+  return arr;
+}
+
+function bytesToB64(bytes) {
+  let s = ""; const chunk = 0x8000;
+  for (let i=0;i<bytes.length;i+=chunk) s += String.fromCharCode.apply(null, bytes.subarray(i, i+chunk));
+  return btoa(s);
+}
+function b64ToBytes(b64) {
+  const s = atob(b64); const out = new Uint8Array(s.length);
+  for (let i=0;i<s.length;i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+let subtleKey = null;  // 原生 Web Crypto 密钥（localhost/HTTPS 下可用，快 100 倍）
+
+async function importKey(hex) {
+  keyBytes = hexToBytes(hex);
+  subtleKey = null;
+  if (globalThis.crypto && crypto.subtle) {
+    try {
+      subtleKey = await crypto.subtle.importKey(
+        "raw", keyBytes, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]
+      );
+      log("已启用原生加密加速", "ok");
+    } catch (e) { subtleKey = null; }
+  }
+}
+
+async function encryptObj(obj) {
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const data = new TextEncoder().encode(JSON.stringify(obj));
+  let ct;
+  if (subtleKey) {
+    // 原生：ciphertext || tag，与纯 JS 输出格式一致
+    ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, subtleKey, data));
+  } else {
+    ct = gcmEncrypt(keyBytes, nonce, data);
+  }
+  const out = new Uint8Array(12 + ct.length);
+  out.set(nonce); out.set(ct, 12);
+  return bytesToB64(out);
+}
+
+async function decryptObj(b64) {
+  const raw = b64ToBytes(b64);
+  const nonce = raw.slice(0, 12);
+  const ct = raw.slice(12);
+  let plain;
+  if (subtleKey) {
+    plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce }, subtleKey, ct));
+  } else {
+    plain = gcmDecrypt(keyBytes, nonce, ct);
+  }
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+// ---------- WebSocket ----------
+async function connect() {
+  if (connected) return;
+
+  const host = hostInput.value.trim();
+  const keyHex = keyInput.value.trim();
+  if (!host) { log("请填写被控端地址", "err"); return; }
+  if (!keyHex) { log("请填写密钥", "err"); return; }
+
+  try {
+    await importKey(keyHex);
+  } catch (e) {
+    log("密钥格式错误: " + e.message, "err");
+    return;
+  }
+
+  let url;
+  try {
+    url = new URL("/ws", "http://" + host);
+    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  } catch (e) {
+    log("地址格式错误", "err");
+    return;
+  }
+
+  setStatus(null, "连接中...");
+  log(`正在连接 ${host} ...`);
+
+  try {
+    ws = new WebSocket(url.toString());
+  } catch (e) {
+    log("创建连接失败: " + e.message, "err");
+    return;
+  }
+
+  ws.binaryType = "arraybuffer";
+
+  ws.onopen = async () => {
+    try {
+      const hello = await encryptObj({ action: "hello", ts: Math.floor(Date.now() / 1000) });
+      ws.send(hello);
+      log("已握手，等待认证...", "ok");
+    } catch (e) {
+      log("握手失败: " + e.message, "err");
+    }
+  };
+
+  ws.onmessage = async (ev) => {
+    let msg;
+    try {
+      msg = await decryptObj(ev.data);
+    } catch (e) {
+      log("收到无法解密的消息，丢弃", "warn");
+      return;
+    }
+    handleMessage(msg);
+  };
+
+  ws.onerror = () => {
+    log("连接错误", "err");
+  };
+
+  ws.onclose = (ev) => {
+    onDisconnected();
+    if (ev.code) log(`连接关闭 (code=${ev.code})`, ev.code === 1000 ? "" : "err");
+  };
+}
+
+function handleMessage(msg) {
+  switch (msg.type) {
+    case "welcome":
+      connected = true;
+      setStatus("online", "已连接");
+      connectBtn.disabled = true;
+      disconnectBtn.disabled = false;
+      keyInput.disabled = true;
+      hostInput.disabled = true;
+
+      fpText.textContent = "FP: " + msg.fingerprint;
+      infoFp.textContent = msg.fingerprint;
+      remoteScreen = msg.screen;
+      infoScreen.textContent = `${msg.screen.width}×${msg.screen.height}`;
+      sizeText.textContent = `${msg.screen.width}×${msg.screen.height}`;
+
+      // 捕获后端
+      const backend = msg.backend || "unknown";
+      infoBackend.textContent = backend === "dxgi" ? "DXGI (GPU)" : backend.toUpperCase();
+      if (backend === "dxgi") {
+        infoBackend.style.color = "var(--accent)";
+        log("GPU 加速捕获已启用，支持 60fps+", "ok");
+      } else if (backend === "mss") {
+        infoBackend.style.color = "var(--warn)";
+        log("软件捕获模式（约 27fps 上限）", "warn");
+      }
+      // 同步帧率滑块
+      const initFps = Math.min(msg.fps || 60, msg.max_fps || 120);
+      fpsRange.value = initFps;
+      fpsLabel.textContent = initFps;
+      fpsRange.max = msg.max_fps || 120;
+
+      placeholder.style.display = "none";
+      screenImg.style.display = "block";
+      toolbar.classList.add("show");
+      sessionBanner.classList.add("show");
+      peerName.textContent = hostInput.value.trim().split(":")[0] || "远端设备";
+      screenImg.focus();
+
+      log("认证成功，开始接收屏幕", "ok");
+      startStream();
+
+      pingTimer = setInterval(async () => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          const t = Date.now();
+          ws.send(await encryptObj({ action: "ping", ts: t }));
+          window._pingT = t;
+        }
+      }, 3000);
+      break;
+
+    case "frame": {
+      screenImg.src = "data:image/jpeg;base64," + msg.data;
+      frameCount++;
+      const now = performance.now();
+      if (now - lastFpsTime >= 1000) {
+        setFpsText(`${Math.round(frameCount * 1000 / (now - lastFpsTime))} fps`);
+        frameCount = 0;
+        lastFpsTime = now;
+      }
+      break;
+    }
+
+    case "stats":
+      // 服务端回报的实际帧率（比前端统计更准，含静态帧跳过的情况）
+      setFpsText(`${msg.fps} fps`);
+      break;
+
+    case "fps_changed":
+      log(`帧率已设为 ${msg.fps} fps`, "ok");
+      break;
+
+    case "quality_changed":
+      log(`画质已设为 ${msg.quality}`, "ok");
+      break;
+
+    case "pong":
+      if (window._pingT) {
+        setPingText(`${Date.now() - window._pingT} ms`);
+      }
+      break;
+
+    case "error":
+      log("远端错误: " + msg.message, "err");
+      break;
+
+    default:
+      break;
+  }
+}
+
+async function startStream() {
+  if (!connected) return;
+  ws.send(await encryptObj({ action: "start_stream" }));
+  log("推屏已开启", "ok");
+}
+
+// 帧率滑块：拖动即时下发，debounce 避免刷屏
+let fpsTimer = null;
+fpsRange.oninput = () => {
+  const v = Number(fpsRange.value);
+  fpsLabel.textContent = v;
+  clearTimeout(fpsTimer);
+  fpsTimer = setTimeout(async () => {
+    if (connected) await sendCmd({ action: "set_fps", fps: v });
+  }, 120);
+};
+
+// 画质滑块
+let qualityTimer = null;
+qualityRange.oninput = () => {
+  const v = Number(qualityRange.value);
+  qualityLabel.textContent = v;
+  clearTimeout(qualityTimer);
+  qualityTimer = setTimeout(async () => {
+    if (connected) await sendCmd({ action: "set_quality", quality: v });
+  }, 150);
+};
+
+function onDisconnected() {
+  connected = false;
+  setStatus(null, "未连接");
+  connectBtn.disabled = false;
+  disconnectBtn.disabled = true;
+  keyInput.disabled = false;
+  hostInput.disabled = false;
+  placeholder.style.display = "block";
+  screenImg.style.display = "none";
+  toolbar.classList.remove("show");
+  sessionBanner.classList.remove("show");
+  virtualCursor.style.display = "none";
+  watchMode = false;
+  watchBtn.classList.remove("active");
+  watchBtn.querySelector("span").textContent = "观看模式";
+  if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+  setFpsText("— fps");
+  setPingText("— ms");
+  infoBackend.textContent = "—";
+  infoBackend.style.color = "";
+}
+
+function disconnect() {
+  if (ws) {
+    ws.close(1000);
+    ws = null;
+  }
+  onDisconnected();
+  log("已断开连接");
+}
+
+async function sendCmd(obj) {
+  if (!connected || !ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(await encryptObj(obj));
+}
+
+// ---------- 坐标映射 ----------
+function toRemoteCoords(e) {
+  const rect = screenImg.getBoundingClientRect();
+  const x = (e.clientX - rect.left) / rect.width * remoteScreen.width;
+  const y = (e.clientY - rect.top) / rect.height * remoteScreen.height;
+  return { x: Math.round(x), y: Math.round(y) };
+}
+
+// ---------- 鼠标事件 ----------
+let mouseDown = false;
+let pendingMove = null;   // 待发送的鼠标位置（rAF 节流，避免指令洪水）
+let moveScheduled = false;
+
+// 本地虚拟光标：进入画面立即显示，跟随鼠标零延迟移动
+function showCursor(e) {
+  virtualCursor.style.display = "block";
+  virtualCursor.style.transform = `translate(${e.clientX - 3}px, ${e.clientY - 2}px)`;
+}
+screenImg.addEventListener("mouseenter", showCursor);
+screenImg.addEventListener("mouseleave", () => {
+  virtualCursor.style.display = "none";
+  pendingMove = null;
+});
+
+// 每帧最多发送一次 mouse_move，和推屏帧率同步；加密开销可控
+function scheduleMove(x, y) {
+  pendingMove = { x, y };
+  if (moveScheduled) return;
+  moveScheduled = true;
+  requestAnimationFrame(async () => {
+    moveScheduled = false;
+    if (!pendingMove || !connected) return;
+    const p = pendingMove;
+    pendingMove = null;
+    await sendCmd({ action: "mouse_move", x: p.x, y: p.y });
+  });
+}
+
+screenImg.addEventListener("mousemove", (e) => {
+  showCursor(e);
+  if (watchMode) return;
+  const { x, y } = toRemoteCoords(e);
+  scheduleMove(x, y);   // 关键修复：不按鼠标时也同步位置
+});
+
+screenImg.addEventListener("mousedown", async (e) => {
+  if (!connected || watchMode) return;
+  e.preventDefault();
+  const { x, y } = toRemoteCoords(e);
+  const button = e.button === 2 ? "right" : e.button === 1 ? "middle" : "left";
+  mouseDown = true;
+  await sendCmd({ action: "mouse_move", x, y });
+  await sendCmd({ action: "mouse_down", button });
+  screenImg.focus();
+});
+
+window.addEventListener("mouseup", async (e) => {
+  if (!mouseDown) return;
+  mouseDown = false;
+  const button = e.button === 2 ? "right" : e.button === 1 ? "middle" : "left";
+  await sendCmd({ action: "mouse_up", button });
+});
+
+// 滚轮归一化：传统鼠标一格约 100px，触控板是连续小像素，按累计量折算，避免轻扫飞出去
+let wheelAccum = 0;
+screenImg.addEventListener("mouseenter", () => { wheelAccum = 0; });
+screenImg.addEventListener("wheel", (e) => {
+  e.preventDefault();               // 观看模式也不让控制端页面跟着滚
+  if (!connected || watchMode) return;
+  let px = e.deltaY;
+  if (e.deltaMode === 1) px *= 100;        // 按行：1 行 ≈ 100px
+  else if (e.deltaMode === 2) px *= 300;   // 按页：1 页 ≈ 3 格
+  wheelAccum += px;
+  const steps = Math.trunc(wheelAccum / 100);
+  if (steps === 0) return;          // 不足一格，攒着下次
+  wheelAccum -= steps * 100;
+  const clicks = Math.min(5, Math.abs(steps));
+  const delta = steps > 0 ? -clicks : clicks;   // 页面向下滚 => 远端 scroll 负值
+  const { x, y } = toRemoteCoords(e);
+  (async () => {
+    // Windows 的滚轮作用于"当前指针所在的窗口"，必须先同步位置
+    await sendCmd({ action: "mouse_move", x, y });
+    await sendCmd({ action: "scroll", delta });
+  })();
+}, { passive: false });
+
+screenImg.addEventListener("contextmenu", e => e.preventDefault());
+
+// ---------- 键盘事件 ----------
+const KEY_MAP = {
+  "Enter": "enter", "Backspace": "backspace", "Tab": "tab", "Escape": "esc",
+  " ": "space", "ArrowUp": "up", "ArrowDown": "down", "ArrowLeft": "left", "ArrowRight": "right",
+  "Delete": "delete", "Insert": "insert", "Home": "home", "End": "end",
+  "PageUp": "pageup", "PageDown": "pagedown",
+  "Control": "ctrl", "Alt": "alt", "Shift": "shift", "Meta": "win",
+  "F1": "f1", "F2": "f2", "F3": "f3", "F4": "f4", "F5": "f5", "F6": "f6",
+  "F7": "f7", "F8": "f8", "F9": "f9", "F10": "f10", "F11": "f11", "F12": "f12",
+  ";": "semicolon", "'": "quote", "[": "[", "]": "]", "\\": "\\",
+  ",": ",", ".": ".", "/": "/", "`": "`", "-": "-", "=": "="
+};
+
+function mapKey(e) {
+  if (KEY_MAP[e.key]) return KEY_MAP[e.key];
+  if (/^[a-zA-Z]$/.test(e.key)) return e.key.toLowerCase();
+  if (/^[0-9]$/.test(e.key)) return e.key;
+  return null;
+}
+
+screenImg.addEventListener("keydown", async (e) => {
+  if (!connected || watchMode) return;
+  const mods = [];
+  if (e.ctrlKey && e.key !== "Control") mods.push("ctrl");
+  if (e.altKey && e.key !== "Alt") mods.push("alt");
+  if (e.shiftKey && e.key !== "Shift") mods.push("shift");
+  if (e.metaKey && e.key !== "Meta") mods.push("win");
+
+  const key = mapKey(e);
+  if (!key) return;
+  e.preventDefault();
+
+  if (mods.length) {
+    await sendCmd({ action: "key_combo", keys: [...mods, key] });
+  } else {
+    await sendCmd({ action: "key_press", key });
+  }
+});
+
+// ---------- 工具栏按钮 ----------
+$("keyCtrlAltDel").onclick = () => { if (!watchMode) sendCmd({ action: "key_combo", keys: ["ctrl", "alt", "delete"] }); };
+$("keyWin").onclick        = () => { if (!watchMode) sendCmd({ action: "key_press", key: "win" }); };
+$("keyTab").onclick        = () => { if (!watchMode) sendCmd({ action: "key_combo", keys: ["alt", "tab"] }); };
+$("refreshBtn").onclick    = () => startStream();
+
+// 观看模式：只接收画面，不向远端发送任何键鼠指令
+watchBtn.onclick = () => {
+  watchMode = !watchMode;
+  mouseDown = false;
+  pendingMove = null;
+  watchBtn.classList.toggle("active", watchMode);
+  watchBtn.querySelector("span").textContent = watchMode ? "退出观看" : "观看模式";
+  log(watchMode ? "已进入观看模式，键鼠操作不会发送到远端" : "已退出观看模式", "ok");
+};
+
+// 全屏：把整个会话区（横幅 + 画面 + 工具栏）切到全屏
+fullscreenBtn.onclick = () => {
+  const wrap = $("screenWrap");
+  if (document.fullscreenElement) {
+    document.exitFullscreen();
+  } else if (wrap.requestFullscreen) {
+    wrap.requestFullscreen();
+  } else {
+    log("当前浏览器不支持全屏", "warn");
+  }
+};
+
+// ---------- 绑定 ----------
+connectBtn.onclick = connect;
+disconnectBtn.onclick = disconnect;
+
+// 记住地址与密钥：只存在本机浏览器，不上传
+function remember(name, value) {
+  try { localStorage.setItem(name, value); } catch (e) {}
+}
+try {
+  const savedHost = localStorage.getItem("rc_host");
+  const savedKey = localStorage.getItem("rc_key");
+  if (savedHost) hostInput.value = savedHost;
+  if (savedKey) keyInput.value = savedKey;
+} catch (e) {}
+hostInput.addEventListener("input", () => remember("rc_host", hostInput.value.trim()));
+keyInput.addEventListener("input", () => remember("rc_key", keyInput.value.trim()));
+$("clearSaved").onclick = () => {
+  try {
+    localStorage.removeItem("rc_host");
+    localStorage.removeItem("rc_key");
+  } catch (e) {}
+  log("已清除本机保存的地址和密钥", "ok");
+};
+
+// 回车连接
+keyInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") connect();
+});
+
+// 使用本机密钥（仅当控制端由本机软件打开时可用）
+$("useLocalKey").onclick = async () => {
+  try {
+    const r = await fetch("/mykey");
+    if (!r.ok) throw new Error("仅本机可用");
+    const data = await r.json();
+    keyInput.value = data.key;
+    remember("rc_key", data.key);
+    log("已填入本机密钥（指纹 " + data.fingerprint + "）", "ok");
+  } catch (e) {
+    log("无法获取本机密钥: " + e.message + "（请手动粘贴对方的密钥）", "warn");
+  }
+};
+
+// 若是从本机软件打开的控制端，自动填地址与密钥
+(async () => {
+  if (location.pathname === "/controller") {
+    try {
+      const r = await fetch("/mykey");
+      if (r.ok) {
+        const data = await r.json();
+        if (!keyInput.value) {
+          keyInput.value = data.key;
+          remember("rc_key", data.key);
+          log("已自动填入本机密钥，可连接其他电脑", "ok");
+        }
+        if (!hostInput.value) {
+          hostInput.value = location.host;
+          remember("rc_host", location.host);
+        }
+      }
+    } catch (e) {}
+  }
+})();
+
+log("控制端就绪。AES-256-GCM 端到端加密，密钥不会离开本机。", "ok");
+</script>
+</body>
+</html>

@@ -1,0 +1,495 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+MangyePilot · 一体版启动器
+
+双击运行后：
+  1. 后台启动被控端服务（别人可以控制这台电脑）
+  2. 弹出独立窗口的控制台（显示本机地址 / 密钥 / 一键复制）
+  3. 控制台里可打开"控制端"，去控制另一台电脑
+
+两台电脑装同一个 exe 即可：各自运行、互相连接。
+"""
+
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from pathlib import Path
+
+# 复用 agent 的全部逻辑
+import agent
+from aiohttp import web
+
+
+# ------------------------------------------------------------------ 日志 / 提示
+# 无控制台模式（console=False）下 print 不可见：全部写入日志文件，
+# 严重错误用系统消息框提示，且绝不使用 input() 阻塞（无窗口时会卡死）。
+_LOG_FILE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "运行日志.txt"
+if getattr(sys, "frozen", False):
+    # 打包后写 exe 同目录，不写只读的临时解压目录
+    _LOG_FILE = Path(sys.executable).resolve().parent / "运行日志.txt"
+
+
+def log(*args):
+    line = " ".join(str(a) for a in args)
+    print(line, flush=True)
+    try:
+        with open(_LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {line}\n")
+    except Exception:
+        pass
+
+
+def alert(title: str, message: str):
+    """系统消息框提示（无控制台时用户仍能看到错误）。"""
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(0, message, title, 0x40)  # MB_ICONINFO
+    except Exception:
+        pass
+
+
+
+def local_ips() -> list:
+    try:
+        hostname = socket.gethostname()
+        ips = {
+            info[4][0]
+            for info in socket.getaddrinfo(hostname, None)
+            if info[0] == socket.AF_INET
+            and info[4][0].startswith(("10.", "172.", "192.168."))
+        }
+        return sorted(ips)
+    except Exception:
+        return []
+
+
+def open_app_window(url: str):
+    """用 Edge/Chrome 的 --app 模式打开独立窗口，返回浏览器进程以便监控窗口生命周期。"""
+    candidates = [
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome Beta\Application\chrome.exe",
+    ]
+    # 用独立用户目录，避免和已开的浏览器窗口合并、确保 --app 生效
+    profile = Path(os.environ.get("TEMP", "/tmp")) / "mangyepilot-browser-profile"
+    profile.mkdir(exist_ok=True)
+
+    for exe in candidates:
+        if os.path.exists(exe):
+            try:
+                proc = subprocess.Popen([
+                    exe,
+                    f"--app={url}",
+                    f"--user-data-dir={profile}",
+                    "--window-size=1180,820",
+                    "--disable-features=TranslateUI",
+                    "--no-first-run",
+                ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return proc
+            except Exception:
+                pass
+    # 回退：系统默认浏览器（拿不到进程，只能靠页面上的「退出程序」按钮）
+    webbrowser.open(url)
+    return None
+
+
+def watch_app_window(holder: dict):
+    """浏览器窗口关闭后自动停止服务，避免关了页面进程还留在后台。"""
+    deadline = time.time() + 20
+    while "proc" not in holder and time.time() < deadline:
+        time.sleep(0.2)
+    proc = holder.get("proc")
+    if proc is None:
+        log("[提示] 无法监控浏览器窗口，请点击控制台页面上的「退出程序」按钮")
+        return
+    while proc.poll() is None:
+        time.sleep(0.8)
+    log("[提示] 控制台窗口已关闭，服务停止")
+    os._exit(0)
+
+
+# ------------------------------------------------------------------ 控制台页面
+
+CONSOLE_HTML = r"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MangyePilot · 控制台</title>
+<style>
+  :root {
+    --bg:#f4f7fb; --surface:#fff; --surface-2:#f7f9fc; --border:#e5eaf2;
+    --text:#1f2a3d; --muted:#98a2b3; --accent:#2f7cf6; --accent-soft:#eaf2ff;
+    --success:#22c55e; --warn:#f59e0b; --danger:#ef4444;
+    --shadow:0 12px 42px rgba(31,60,110,.14);
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;min-height:100vh;background:linear-gradient(155deg,#edf3ff,#f7f9fc 62%);
+    color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;align-items:center;justify-content:center;padding:28px;}
+  .window{width:100%;max-width:920px;height:min(670px,calc(100vh - 56px));background:var(--surface);
+    border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);display:flex;overflow:hidden;}
+  .side{width:224px;flex-shrink:0;background:#fbfcfe;border-right:1px solid var(--border);
+    display:flex;flex-direction:column;padding:20px 14px;}
+  .logo{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:600;padding:0 6px 22px;}
+  .logo .whale{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,#5aa6ff,var(--accent));
+    color:#fff;display:flex;align-items:center;justify-content:center;font-size:17px;}
+  .logo small{display:block;font-size:10px;color:var(--muted);font-weight:400;}
+  .group-label{font-size:11px;color:var(--muted);padding:0 8px;margin:14px 0 8px;}
+  .device{display:flex;align-items:center;gap:9px;padding:10px;border-radius:10px;
+    background:#eaf2ff;border:1px solid #dceaff;}
+  .device .dot{width:8px;height:8px;border-radius:50%;background:var(--success);
+    box-shadow:0 0 0 3px rgba(34,197,94,.15);flex-shrink:0;}
+  .device .name{font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .device .badge{margin-left:auto;font-size:10px;color:#16803c;background:#eafaf1;
+    border-radius:999px;padding:2px 6px;flex-shrink:0;}
+  .nav{display:flex;align-items:center;gap:10px;width:100%;padding:10px;border:none;
+    border-radius:9px;background:transparent;color:#475467;font-size:12px;text-align:left;transition:.15s;}
+  .nav:hover{background:#eef3fb;color:var(--accent);}
+  .nav svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;
+    stroke-linecap:round;stroke-linejoin:round;flex-shrink:0;}
+  .side .spacer{flex:1;}
+  .side-foot{font-size:10px;color:#b0b9c7;padding:10px 8px;border-top:1px solid var(--border);line-height:1.6;}
+  .main{flex:1;min-width:0;display:flex;flex-direction:column;padding:22px 26px;gap:16px;overflow-y:auto;}
+  .main-head{display:flex;align-items:center;gap:10px;}
+  .main-head h1{font-size:19px;margin:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .main-head .online{font-size:11px;color:#16803c;background:#eafaf1;border:1px solid #cfeedd;
+    border-radius:999px;padding:3px 9px;flex-shrink:0;}
+  .main-head .spacer{flex:1;}
+  .main-head .enc{font-size:11px;color:var(--muted);white-space:nowrap;}
+  .notice{display:flex;align-items:center;gap:10px;padding:11px 14px;background:var(--accent-soft);
+    border:1px solid #d5e6ff;border-radius:10px;color:#1e5fbf;font-size:12px;}
+  .notice .pulse{width:8px;height:8px;border-radius:50%;background:var(--success);
+    box-shadow:0 0 0 4px rgba(34,197,94,.15);flex-shrink:0;}
+  .notice b{font-weight:600;}
+  .notice .spacer{flex:1;}
+  .notice .pill{font-size:10px;color:#5b7fb5;background:#fff;border:1px solid #d5e6ff;
+    border-radius:999px;padding:3px 9px;white-space:nowrap;}
+  .preview{flex:1;min-height:180px;border-radius:12px;border:1px solid #e1ebfb;
+    background:radial-gradient(circle at 50% 35%,#fff 0,#f2f7ff 70%);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px;padding:20px;}
+  .preview .art{width:92px;height:92px;border-radius:24px;background:#fff;border:1px solid #dbe8ff;
+    box-shadow:0 8px 22px rgba(47,124,246,.10);display:flex;align-items:center;justify-content:center;
+    font-size:42px;color:var(--accent);margin-bottom:4px;}
+  .preview h2{margin:0;font-size:16px;font-weight:600;color:#344054;}
+  .preview p{margin:0;font-size:12px;color:var(--muted);}
+  .btn-primary-inline{margin-top:10px;padding:10px 22px;border:none;border-radius:9px;
+    background:var(--accent);color:#fff;font-size:13px;font-weight:600;cursor:pointer;
+    box-shadow:0 4px 12px rgba(47,124,246,.22);}
+  .btn-primary-inline:hover{background:#1f6be0;}
+  .tools{display:flex;gap:8px;flex-wrap:wrap;}
+  .tool{flex:1;min-width:96px;display:flex;flex-direction:column;align-items:center;gap:5px;
+    padding:10px 8px;border:1px solid var(--border);border-radius:10px;background:#fff;
+    color:#667085;font-size:11px;transition:.15s;cursor:pointer;}
+  .tool:hover{border-color:#cfe0ff;background:var(--accent-soft);color:var(--accent);}
+  .tool svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;
+    stroke-linecap:round;stroke-linejoin:round;}
+  .cards{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+  .card{background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:12px 14px;min-width:0;}
+  .card .label{font-size:11px;color:var(--muted);margin-bottom:6px;}
+  .card .foot{font-size:10px;color:var(--muted);margin-top:6px;}
+  .addr{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--accent);
+    word-break:break-all;line-height:1.6;}
+  .keybox{font-family:ui-monospace,Consolas,monospace;font-size:11px;color:#667085;
+    word-break:break-all;line-height:1.6;user-select:all;}
+  .mini-copy{margin-top:8px;background:none;border:none;color:var(--accent);font-size:11px;padding:0;cursor:pointer;}
+  .mini-copy:hover{text-decoration:underline;}
+  .statusbar{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--muted);}
+  .statusbar span{background:#fff;border:1px solid var(--border);border-radius:999px;padding:4px 10px;}
+  .statusbar b{color:#344054;font-weight:600;}
+  .toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%) translateY(10px);
+    background:#1f2a3d;color:#fff;padding:10px 20px;border-radius:9px;font-size:12px;
+    opacity:0;transition:.25s;pointer-events:none;}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+  @media(max-width:700px){.window{flex-direction:column;height:calc(100vh - 40px);}
+    .side{width:100%;border-right:none;border-bottom:1px solid var(--border);}
+    .cards{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+<div class="window">
+  <div class="side">
+    <div class="logo"><span class="whale">🐳</span><div>MangyePilot<small>局域网直连版</small></div></div>
+
+    <div class="group-label">我的设备</div>
+    <div class="device">
+      <span class="dot"></span>
+      <span class="name">__HOSTNAME__</span>
+      <span class="badge">在线</span>
+    </div>
+
+    <div class="group-label">远程协助</div>
+    <button class="nav" onclick="openController()">
+      <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
+      控制其他电脑
+    </button>
+    <button class="nav" onclick="copyAddr()">
+      <svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+      复制本机地址
+    </button>
+    <button class="nav" onclick="openReadme()">
+      <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      使用说明
+    </button>
+
+    <div class="spacer"></div>
+    <div class="side-foot">配置：exe 同目录<br>agent_config.json</div>
+  </div>
+
+  <div class="main">
+    <div class="main-head">
+      <h1>__HOSTNAME__</h1>
+      <span class="online">在线</span>
+      <span class="spacer"></span>
+      <span class="enc">局域网直连 · 端到端加密</span>
+    </div>
+
+    <div class="notice">
+      <span class="pulse"></span>
+      <b>被控端已就绪</b>
+      <span>本机正在等待连接</span>
+      <span class="spacer"></span>
+      <span class="pill">同一局域网内有效</span>
+    </div>
+
+    <div class="preview">
+      <div class="art">🖥️</div>
+      <h2>远程服务已启动</h2>
+      <p>把下面的地址和密钥告诉对方，就能连接这台电脑</p>
+      <button class="btn-primary-inline" onclick="openController()">控制其他电脑 →</button>
+    </div>
+
+    <div class="tools">
+      <button class="tool" onclick="openController()">
+        <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
+        控制其他电脑
+      </button>
+      <button class="tool" onclick="copyAddr()">
+        <svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        复制地址
+      </button>
+      <button class="tool" onclick="copyKey()">
+        <svg viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.5 12.5 8-8M15 8l2 2M18 5l2 2"/></svg>
+        复制密钥
+      </button>
+      <button class="tool" onclick="openReadme()">
+        <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        使用说明
+      </button>
+      <button class="tool" onclick="quitProgram()">
+        <svg viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
+        退出程序
+      </button>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <div class="label">本机地址（告诉对方填这个）</div>
+        __ADDRS__
+        <div class="foot">端口 __PORT__ · 关闭窗口或点「退出程序」即停止服务</div>
+        <button class="mini-copy" onclick="copyAddr()">复制地址</button>
+      </div>
+      <div class="card">
+        <div class="label">访问密钥（不要发给陌生人）</div>
+        <div class="keybox" id="key">__KEY__</div>
+        <div class="foot">指纹 <code>__FP__</code> · 拿到密钥就能控制这台电脑</div>
+        <button class="mini-copy" onclick="copyKey()">复制密钥</button>
+      </div>
+    </div>
+
+    <div class="statusbar">
+      <span>捕获后端 <b>__BACKEND__</b></span>
+      <span>帧率 <b>1 ~ __MAXFPS__ fps（默认 __FPS__）</b></span>
+      <span>日志 <b>__LOG__</b></span>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast">已复制</div>
+
+<script>
+function copyText(text, msg){
+  navigator.clipboard.writeText(text).then(()=>toast(msg)).catch(()=>{
+    const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);
+    ta.select();document.execCommand('copy');ta.remove();toast(msg);
+  });
+}
+function copyKey(){ copyText(document.getElementById('key').textContent.trim(), '密钥已复制'); }
+function copyAddr(){
+  const el=document.querySelector('.addr');
+  copyText(el ? el.textContent.trim() : location.host, '地址已复制');
+}
+function openController(){ window.location.href='/controller'; }
+function openReadme(){ window.open('/readme','_blank'); }
+function quitProgram(){
+  if(!confirm('确定要停止本机服务并退出吗？')) return;
+  fetch('/quit',{method:'POST'}).then(()=>{
+    document.body.innerHTML='<div style="display:flex;height:100vh;align-items:center;justify-content:center;font:18px sans-serif;color:#667085">服务已停止，可以关闭此窗口</div>';
+  }).catch(()=>alert('退出请求失败，请手动结束进程'));
+}
+function toast(msg){
+  const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');
+  setTimeout(()=>t.classList.remove('show'),1800);
+}
+</script>
+</body>
+</html>
+"""
+
+
+def console_html() -> str:
+    ips = local_ips()
+    # 只显示 IP:端口，方便直接复制到控制端的「对方地址」框
+    addrs = "".join(f'<div class="addr">{ip}:{agent.CONFIG["port"]}</div>' for ip in ips)
+    if not addrs:
+        addrs = '<div class="addr">localhost:%s</div>' % agent.CONFIG["port"]
+    key = agent.KEY.hex()
+    backend = agent.get_capture().backend.upper()
+    return (CONSOLE_HTML
+            .replace("__HOSTNAME__", socket.gethostname())
+            .replace("__ADDRS__", addrs)
+            .replace("__PORT__", str(agent.CONFIG["port"]))
+            .replace("__KEY__", key)
+            .replace("__FP__", agent.KEY_FINGERPRINT)
+            .replace("__BACKEND__", backend + ("（GPU 加速）" if backend == "DXGI" else "（软件）"))
+            .replace("__MAXFPS__", str(agent.CONFIG.get("max_fps", 120)))
+            .replace("__FPS__", str(agent.CONFIG.get("fps", 60)))
+            .replace("__LOG__", _LOG_FILE.name))
+
+
+async def console_handler(request):
+    return web.Response(text=console_html(), content_type="text/html", charset="utf-8")
+
+
+async def controller_handler(request):
+    return web.FileResponse(agent.RES_DIR / "controller.html")
+
+
+async def readme_handler(request):
+    p = agent.RES_DIR / "README.md"
+    if p.exists():
+        return web.Response(text=p.read_text(encoding="utf-8"), content_type="text/plain; charset=utf-8")
+    return web.Response(text="说明文件未打包", status=404)
+
+
+async def mykey_handler(request):
+    """仅本机可获取本机密钥，方便自动填充；局域网其他设备拒绝。"""
+    peer = request.remote
+    if peer not in ("127.0.0.1", "::1"):
+        return web.json_response({"error": "forbidden"}, status=403)
+    return web.json_response({"key": agent.KEY.hex(), "fingerprint": agent.KEY_FINGERPRINT})
+
+
+async def quit_handler(request):
+    """仅本机可关闭服务。"""
+    peer = request.remote
+    if peer not in ("127.0.0.1", "::1"):
+        return web.json_response({"error": "forbidden"}, status=403)
+    # 延迟退出，先让响应发出去
+    def _exit():
+        os._exit(0)
+    threading.Timer(0.3, _exit).start()
+    return web.json_response({"ok": True})
+
+
+def build_app() -> web.Application:
+    """控制台 + 被控端 共用一个本地服务。"""
+    app = agent.build_app()
+    # 注意：/ws 和 /health 来自 agent.build_app()
+    app.router.add_get("/console", console_handler)
+    app.router.add_get("/controller", controller_handler)
+    app.router.add_get("/readme", readme_handler)
+    app.router.add_get("/mykey", mykey_handler)
+    app.router.add_post("/quit", quit_handler)
+    return app
+
+
+def port_in_use(port: int) -> bool:
+    """预检端口是否已被占用（可能已有另一个实例在运行）。"""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(0.3)
+    try:
+        return s.connect_ex(("127.0.0.1", port)) == 0
+    finally:
+        s.close()
+
+
+def pick_port(preferred: int, tries: int = 30) -> int:
+    """端口被占时自动顺延找一个可用的，避免弹窗打断用户。"""
+    if not port_in_use(preferred):
+        return preferred
+    for cand in range(preferred + 1, preferred + 1 + tries):
+        if not port_in_use(cand):
+            log(f"[提示] 端口 {preferred} 已被占用，自动改用 {cand}")
+            return cand
+    return -1
+
+
+def main():
+    port = pick_port(int(agent.CONFIG["port"]))
+    if port < 0:
+        msg = (
+            f"端口 {int(agent.CONFIG['port'])} 及其后连续端口都被占用。\n\n"
+            "请修改 agent_config.json 里的 port 后重试。"
+        )
+        log("[错误] 没有可用端口，程序退出")
+        alert("MangyePilot · 端口占用", msg)
+        return
+
+    # 让 health / 控制台页面 / banner 都显示实际使用的端口
+    agent.CONFIG["port"] = port
+
+    print_banner(port)
+
+    # 控制台服务绑定所有网卡（同一局域网可从浏览器访问），
+    # 但真正敏感的控制通道在 /ws，有密钥认证。
+    app = build_app()
+
+    # 用 app 窗口打开控制台，窗口关闭时自动停止服务
+    url = f"http://127.0.0.1:{port}/console"
+    browser = {}
+
+    def launch_app():
+        browser["proc"] = open_app_window(url)
+
+    threading.Timer(1.2, launch_app).start()
+    threading.Thread(target=watch_app_window, args=(browser,), daemon=True).start()
+
+    try:
+        web.run_app(app, host="0.0.0.0", port=port, print=None)
+    except Exception as e:
+        log(f"[错误] 端口 {port} 启动失败: {e}")
+        alert("MangyePilot · 启动失败", f"服务启动失败：\n{e}\n\n详情见同目录的 运行日志.txt")
+
+
+def print_banner(port):
+    log("")
+    log("=" * 60)
+    log("  MangyePilot · 一体版")
+    log("=" * 60)
+    log(f"  密钥指纹 : {agent.KEY_FINGERPRINT}")
+    log(f"  控制台   : http://127.0.0.1:{port}/console")
+    log(f"  控制端   : http://127.0.0.1:{port}/controller")
+    log(f"  配置目录 : {agent.BASE_DIR}")
+    log(f"  捕获后端 : {agent.get_capture().backend.upper()}")
+    log(f"  帧率范围 : 1 ~ {agent.CONFIG.get('max_fps', 120)} fps（默认 {agent.CONFIG.get('fps', 60)}）")
+    log("=" * 60)
+    log("  关闭控制台窗口即停止服务，也可点页面上的「退出程序」")
+    log("=" * 60)
+    log("")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        import traceback
+        detail = traceback.format_exc()
+        log(f"[致命错误] {e}\n{detail}")
+        alert("MangyePilot · 启动失败", f"程序启动失败：\n{e}\n\n详情见同目录的 运行日志.txt")
