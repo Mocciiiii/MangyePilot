@@ -3,13 +3,17 @@
 
 a = Analysis(
     ['launcher.py'],
-    pathex=[],
+    pathex=['.'],
     binaries=[],
     datas=[
         ('controller.html', '.'),
         ('README.md', '.'),
     ],
     hiddenimports=[
+        # AI 助手（v1.1.0）
+        'ai',
+        'ai.hooks',
+        'ai.providers',
         'aiohttp',
         'aiohttp.web',
         'mss',

@@ -187,6 +187,78 @@
     aside { width: 100%; border-right: none; border-bottom: 1px solid var(--border); max-height: 42vh; }
     .tool-stats { display: none; }
   }
+
+  /* ===== AI 助手弹层 ===== */
+  .ai-overlay {
+    position: absolute; inset: 0; z-index: 9000; display: none;
+    background: rgba(20, 34, 58, .32); align-items: center; justify-content: center;
+    padding: 24px;
+  }
+  .ai-overlay.show { display: flex; }
+  .ai-panel {
+    width: 560px; max-width: 100%; max-height: 90vh; overflow-y: auto;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 16px; box-shadow: var(--shadow); padding: 22px 24px;
+  }
+  .ai-head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+  .ai-head h3 { margin: 0; font-size: 16px; font-weight: 600; }
+  .ai-head .spacer { flex: 1; }
+  .ai-close {
+    border: none; background: var(--surface-2); color: var(--muted);
+    width: 30px; height: 30px; border-radius: 8px; cursor: pointer; font-size: 18px; line-height: 1;
+  }
+  .ai-close:hover { background: var(--border); color: var(--text); }
+  .ai-sub { font-size: 12px; color: var(--muted); line-height: 1.6; margin-bottom: 16px; }
+  .ai-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .ai-row label { font-size: 12px; color: #667085; min-width: 72px; }
+  .ai-row select, .ai-row input {
+    flex: 1; min-width: 0; padding: 9px 11px; border-radius: 9px;
+    background: var(--surface-2); border: 1px solid var(--border);
+    color: var(--text); font-size: 12px; outline: none;
+  }
+  .ai-row input:focus, .ai-row select:focus { border-color: var(--accent); }
+  .ai-switch { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+  .ai-switch input { accent-color: var(--accent); width: 16px; height: 16px; }
+  .ai-warn {
+    background: #fff7e8; border: 1px solid #ffe0a3; color: #935b04;
+    border-radius: 10px; padding: 10px 12px; font-size: 12px; line-height: 1.6; margin: 10px 0;
+  }
+  .ai-warn b { color: #a85f00; }
+  .ai-section { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 14px; }
+  .ai-section-title { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  .ai-prompt {
+    width: 100%; min-height: 66px; resize: vertical; padding: 11px 12px;
+    border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border);
+    color: var(--text); font-size: 13px; outline: none; font-family: inherit;
+  }
+  .ai-prompt:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(47,124,246,.1); }
+  .ai-btns { display: flex; gap: 8px; margin-top: 10px; }
+  .ai-btn {
+    padding: 9px 16px; border: none; border-radius: 9px; font-size: 13px;
+    font-weight: 500; cursor: pointer; background: var(--accent); color: #fff;
+  }
+  .ai-btn:hover { background: var(--accent-hover); }
+  .ai-btn:disabled { opacity: .45; cursor: not-allowed; }
+  .ai-btn.ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+  .ai-btn.ghost:hover { background: var(--border); }
+  .ai-cmds { margin-top: 12px; max-height: 190px; overflow-y: auto; }
+  .ai-cmd {
+    display: flex; align-items: center; gap: 10px; padding: 9px 11px;
+    border: 1px solid var(--border); border-radius: 9px; margin-bottom: 7px;
+    background: var(--surface-2); font-size: 12px;
+  }
+  .ai-cmd .num {
+    width: 22px; height: 22px; flex-shrink: 0; border-radius: 6px;
+    background: var(--accent-soft); color: var(--accent);
+    display: flex; align-items: center; justify-content: center; font-size: 11px;
+  }
+  .ai-cmd .desc { flex: 1; font-family: ui-monospace, Consolas, monospace; color: #475467; }
+  .ai-cmd .del { border: none; background: none; color: var(--muted); cursor: pointer; font-size: 16px; }
+  .ai-cmd .del:hover { color: var(--danger); }
+  .ai-rejected { font-size: 11px; color: var(--warn); line-height: 1.7; margin-top: 6px; }
+  .ai-history { margin-top: 8px; font-size: 11px; color: var(--muted); line-height: 1.8; max-height: 90px; overflow-y: auto; }
+  .ai-history .ok { color: var(--success); }
+  .ai-status { font-size: 12px; color: var(--muted); margin-top: 8px; min-height: 18px; }
 </style>
 </head>
 <body>
@@ -283,6 +355,10 @@
         <span>Alt+Tab</span>
       </button>
       <span class="tool-sep"></span>
+      <button class="tool" id="aiBtn" title="AI 助手（自然语言操作）">
+        <svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/></svg>
+        <span>AI 助手</span>
+      </button>
       <button class="tool" id="watchBtn" title="只看不操作">
         <svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/></svg>
         <span>观看模式</span>
@@ -303,6 +379,77 @@
     </div>
   </div>
 </main>
+
+<!-- AI 助手弹层 -->
+<div class="ai-overlay" id="aiOverlay">
+  <div class="ai-panel">
+    <div class="ai-head">
+      <h3>AI 助手</h3>
+      <span class="status" id="aiStatus"><span class="dot"></span><span id="aiStatusText">未启用</span></span>
+      <span class="spacer"></span>
+      <button class="ai-close" id="aiClose" title="关闭">×</button>
+    </div>
+    <div class="ai-sub">用一句话描述你想做的事，AI 会看懂当前画面并给出键鼠操作。<b>所有操作都要你确认后才会执行。</b></div>
+
+    <label class="ai-switch"><input type="checkbox" id="aiEnabled"> 启用 AI 助手</label>
+
+    <div id="aiConfig" style="margin-top:12px">
+      <div class="ai-row">
+        <label>模型来源</label>
+        <select id="aiProvider">
+          <option value="none">未选择</option>
+          <option value="local">本地 Ollama（画面不出本机）</option>
+          <option value="cloud">云端 API（画面会上传）</option>
+        </select>
+      </div>
+      <div class="ai-warn" id="aiCloudWarn" style="display:none">
+        <b>注意：</b>云端模式会把当前屏幕画面发送到你配置的 API 服务。这与"无第三方"的初衷相悖，请确认你信任该服务。API key 只保存在本机配置文件里。
+      </div>
+      <div class="ai-row">
+        <label>接口地址</label>
+        <input id="aiEndpoint" type="text" placeholder="http://127.0.0.1:11434">
+      </div>
+      <div class="ai-row">
+        <label>模型名</label>
+        <input id="aiModel" type="text" placeholder="qwen2.5-vl">
+      </div>
+      <div class="ai-row" id="aiKeyRow" style="display:none">
+        <label>API key</label>
+        <input id="aiKey" type="password" placeholder="留空表示不修改" autocomplete="off">
+      </div>
+      <div class="ai-row" style="margin-top:4px">
+        <label class="ai-switch"><input type="checkbox" id="aiConfirm" checked> 每条指令都需我确认</label>
+      </div>
+      <div class="ai-btns">
+        <button class="ai-btn ghost" id="aiSave">保存设置</button>
+      </div>
+    </div>
+
+    <div class="ai-section">
+      <div class="ai-section-title">告诉 AI 你想做什么</div>
+      <textarea class="ai-prompt" id="aiPrompt" placeholder="例如：点击页面右上角的登录按钮，然后输入用户名 admin"></textarea>
+      <div class="ai-btns">
+        <button class="ai-btn" id="aiPlan" disabled>生成操作</button>
+        <button class="ai-btn ghost" id="aiClear">清空</button>
+      </div>
+      <div class="ai-status" id="aiPlanStatus"></div>
+    </div>
+
+    <div class="ai-section" id="aiResultSection" style="display:none">
+      <div class="ai-section-title">AI 给出的操作（勾选后执行）</div>
+      <div class="ai-cmds" id="aiCmds"></div>
+      <div class="ai-rejected" id="aiRejected"></div>
+      <div class="ai-btns">
+        <button class="ai-btn" id="aiExecute">执行选中的操作</button>
+      </div>
+    </div>
+
+    <div class="ai-section">
+      <div class="ai-section-title">操作记录</div>
+      <div class="ai-history" id="aiHistory">暂无记录</div>
+    </div>
+  </div>
+</div>
 
 <script>
 "use strict";
@@ -347,6 +494,7 @@ let frameCount = 0;
 let lastFpsTime = 0;
 let pingTimer = null;
 let watchMode = false;
+let lastFrameB64 = "";   // 最近一帧 JPEG base64，AI 助手用
 
 // ---------- 日志 ----------
 function log(msg, cls = "") {
@@ -702,6 +850,7 @@ function handleMessage(msg) {
 
     case "frame": {
       screenImg.src = "data:image/jpeg;base64," + msg.data;
+      lastFrameB64 = msg.data;   // 供 AI 助手使用（最新一帧）
       frameCount++;
       const now = performance.now();
       if (now - lastFpsTime >= 1000) {
@@ -1023,6 +1172,205 @@ $("useLocalKey").onclick = async () => {
   }
 })();
 
+// ==================== AI 助手 ====================
+// 配置与画面只交给「控制方本机」的 /ai/config、/ai/plan，
+// 不经过与被控端之间的加密 WebSocket，也不把 API key 发给远端。
+const aiOverlay   = $("aiOverlay");
+const aiEnabled   = $("aiEnabled");
+const aiProvider  = $("aiProvider");
+const aiEndpoint  = $("aiEndpoint");
+const aiModel     = $("aiModel");
+const aiKey       = $("aiKey");
+const aiKeyRow    = $("aiKeyRow");
+const aiConfirm   = $("aiConfirm");
+const aiCloudWarn = $("aiCloudWarn");
+const aiPrompt    = $("aiPrompt");
+const aiPlanBtn   = $("aiPlan");
+const aiPlanStatus= $("aiPlanStatus");
+const aiCmds      = $("aiCmds");
+const aiRejected  = $("aiRejected");
+const aiResultSec = $("aiResultSection");
+const aiHistory   = $("aiHistory");
+const aiStatusEl  = $("aiStatus");
+const aiStatusText= $("aiStatusText");
+
+let aiCfg = null;              // 后端返回的配置快照
+let aiCandidates = [];         // 当前待确认的指令
+
+function aiSetStatus(state, text) {
+  aiStatusEl.className = "status" + (state ? " " + state : "");
+  aiStatusText.textContent = text;
+}
+
+function aiLog(text, cls = "") {
+  const d = document.createElement("div");
+  if (cls) d.className = cls;
+  d.textContent = new Date().toLocaleTimeString("zh-CN", {hour12:false}) + "  " + text;
+  aiHistory.insertBefore(d, aiHistory.firstChild);
+  if (aiHistory.querySelector(".empty")) aiHistory.querySelector(".empty").remove();
+  while (aiHistory.childElementCount > 30) aiHistory.removeChild(aiHistory.lastChild);
+}
+
+function applyAiConfig(cfg) {
+  aiCfg = cfg;
+  aiEnabled.checked = !!cfg.enabled;
+  aiProvider.value = cfg.provider || "none";
+  aiConfirm.checked = cfg.confirm_required !== false;
+  aiEndpoint.value = (cfg[cfg.provider] || {}).endpoint || "";
+  aiModel.value = (cfg[cfg.provider] || {}).model || "";
+  aiKey.value = "";
+  aiKeyRow.style.display = cfg.provider === "cloud" ? "" : "none";
+  aiCloudWarn.style.display = cfg.provider === "cloud" ? "" : "none";
+  aiPlanBtn.disabled = !cfg.enabled || cfg.provider === "none";
+  aiSetStatus(cfg.enabled ? "online" : "", cfg.enabled ? "已启用" : "未启用");
+}
+
+async function loadAiConfig() {
+  try {
+    const r = await fetch("/ai/config");
+    if (!r.ok) return;
+    applyAiConfig(await r.json());
+  } catch (e) { /* 控制端可能由其他机器打开，本机无 AI 路由 */ }
+}
+
+$("aiBtn").onclick = () => { aiOverlay.classList.add("show"); loadAiConfig(); };
+$("aiClose").onclick = () => aiOverlay.classList.remove("show");
+aiOverlay.addEventListener("click", (e) => {
+  if (e.target === aiOverlay) aiOverlay.classList.remove("show");
+});
+
+aiProvider.onchange = () => {
+  const p = aiProvider.value;
+  aiKeyRow.style.display = p === "cloud" ? "" : "none";
+  aiCloudWarn.style.display = p === "cloud" ? "" : "none";
+  aiEndpoint.value = (aiCfg && aiCfg[p] || {}).endpoint || "";
+  aiModel.value = (aiCfg && aiCfg[p] || {}).model || "";
+};
+aiEnabled.onchange = () => {
+  aiPlanBtn.disabled = !aiEnabled.checked || aiProvider.value === "none";
+  if (aiEnabled.checked && aiProvider.value === "none") {
+    aiPlanStatus.textContent = "请先在上方选择模型来源并保存设置";
+  }
+};
+
+$("aiSave").onclick = async () => {
+  const p = aiProvider.value;
+  const payload = {
+    enabled: aiEnabled.checked,
+    provider: p,
+    confirm_required: aiConfirm.checked,
+  };
+  if (p === "local" || p === "cloud") {
+    payload[p] = { endpoint: aiEndpoint.value.trim(), model: aiModel.value.trim() };
+    if (p === "cloud" && aiKey.value.trim()) payload.cloud.api_key = aiKey.value.trim();
+  }
+  try {
+    const r = await fetch("/ai/config", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "保存失败");
+    applyAiConfig(data.config);
+    aiPlanStatus.textContent = "设置已保存到本机";
+    aiLog("AI 设置已保存：" + (p === "none" ? "未选择" : p));
+  } catch (e) {
+    aiPlanStatus.textContent = "保存失败：" + e.message;
+  }
+};
+
+function describeCmd(c) {
+  switch (c.action) {
+    case "mouse_move": return `mouse_move  x=${c.x} y=${c.y}`;
+    case "click":      return `click  x=${c.x} y=${c.y}  ${c.button || "left"}`;
+    case "mouse_down": return `mouse_down  ${c.button || "left"}`;
+    case "mouse_up":   return `mouse_up  ${c.button || "left"}`;
+    case "scroll":     return `scroll  ${c.delta > 0 ? "↑" : "↓"} ${Math.abs(c.delta)} 格`;
+    case "key_press":  return `key_press  ${c.key}`;
+    case "key_combo":  return `key_combo  ${(c.keys || []).join("+")}`;
+    case "type_text":  return `type_text  "${(c.text || "").slice(0, 30)}"`;
+    default:           return c.action;
+  }
+}
+
+$("aiClear").onclick = () => {
+  aiPrompt.value = "";
+  aiPlanStatus.textContent = "";
+  aiResultSec.style.display = "none";
+  aiCmds.innerHTML = "";
+  aiCandidates = [];
+};
+
+aiPlanBtn.onclick = async () => {
+  const text = aiPrompt.value.trim();
+  if (!text) { aiPlanStatus.textContent = "请先描述你想做的事"; return; }
+  if (!connected) { aiPlanStatus.textContent = "请先连接到远端设备（AI 需要当前画面）"; return; }
+  if (!lastFrameB64) { aiPlanStatus.textContent = "还没收到画面，请稍等"; return; }
+
+  aiPlanBtn.disabled = true;
+  aiPlanStatus.textContent = "正在分析画面，请稍候…";
+  aiResultSec.style.display = "none";
+  try {
+    const r = await fetch("/ai/plan", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ instruction: text, screen: lastFrameB64 }),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "规划失败");
+    aiCandidates = data.commands || [];
+    aiCmds.innerHTML = "";
+    aiCandidates.forEach((c, i) => {
+      const row = document.createElement("div");
+      row.className = "ai-cmd";
+      const num = document.createElement("span");
+      num.className = "num"; num.textContent = String(i + 1);
+      const cb = document.createElement("input");
+      cb.type = "checkbox"; cb.checked = true; cb.dataset.idx = String(i);
+      const desc = document.createElement("span");
+      desc.className = "desc"; desc.textContent = describeCmd(c);
+      const del = document.createElement("button");
+      del.className = "del"; del.textContent = "×"; del.title = "移除";
+      del.onclick = () => row.remove();
+      row.append(num, cb, desc, del);
+      aiCmds.appendChild(row);
+    });
+    if (!aiCandidates.length) {
+      aiCmds.innerHTML = '<div style="font-size:12px;color:var(--muted)">AI 没有给出可执行的指令。可以换个更具体的说法试试。</div>';
+    }
+    const rejected = data.rejected || [];
+    aiRejected.textContent = rejected.length ? "已拦截：" + rejected.join("；") : "";
+    aiResultSec.style.display = "block";
+    aiPlanStatus.textContent = `生成 ${aiCandidates.length} 条操作${rejected.length ? `，拦截 ${rejected.length} 条` : ""}，请确认后执行`;
+    aiLog(`AI 规划：${text.slice(0, 24)}… → ${aiCandidates.length} 条`);
+  } catch (e) {
+    aiPlanStatus.textContent = "规划失败：" + e.message;
+  } finally {
+    aiPlanBtn.disabled = false;
+  }
+};
+
+$("aiExecute").onclick = async () => {
+  if (!connected || watchMode) {
+    aiPlanStatus.textContent = "观看模式下不能执行操作";
+    return;
+  }
+  const checks = [...aiCmds.querySelectorAll("input[type=checkbox]")];
+  const selected = checks.filter(c => c.checked).map(c => aiCandidates[Number(c.dataset.idx)]);
+  if (!selected.length) { aiPlanStatus.textContent = "没有选中任何操作"; return; }
+  if (!confirm(`确定执行选中的 ${selected.length} 条操作吗？`)) return;
+  let ok = 0;
+  for (const cmd of selected) {
+    try { await sendCmd(cmd); ok++; }
+    catch (e) { aiLog("下发失败：" + e.message); }
+  }
+  aiPlanStatus.textContent = `已下发 ${ok} 条操作`;
+  aiLog(`已执行 ${ok}/${selected.length} 条 AI 操作`, "ok");
+  aiResultSec.style.display = "none";
+  aiCmds.innerHTML = "";
+  aiCandidates = [];
+};
+
+loadAiConfig();
 log("控制端就绪。AES-256-GCM 端到端加密，密钥不会离开本机。", "ok");
 </script>
 </body>

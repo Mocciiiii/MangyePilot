@@ -11,6 +11,7 @@ MangyePilot · 一体版启动器
 两台电脑装同一个 exe 即可：各自运行、互相连接。
 """
 
+import json
 import os
 import socket
 import subprocess
@@ -386,6 +387,113 @@ async def mykey_handler(request):
     return web.json_response({"key": agent.KEY.hex(), "fingerprint": agent.KEY_FINGERPRINT})
 
 
+def _is_local(request) -> bool:
+    """AI 路由只允许本机访问：防止局域网他人借用本机 API key。"""
+    return request.remote in ("127.0.0.1", "::1")
+
+
+def _masked_ai_config() -> dict:
+    """返回 AI 配置，API key 只显示是否已设置，绝不回传明文。"""
+    import copy
+    cfg = copy.deepcopy(agent.CONFIG.get("ai", {}))
+    key = cfg.get("cloud", {}).get("api_key", "")
+    cfg.setdefault("cloud", {})["has_key"] = bool(key)
+    cfg["cloud"]["api_key"] = ""
+    return cfg
+
+
+async def ai_config_handler(request):
+    """读取/更新 AI 配置（仅本机）。"""
+    if not _is_local(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+
+    if request.method == "GET":
+        return web.json_response(_masked_ai_config())
+
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"error": "bad json"}, status=400)
+
+    ai = agent.CONFIG.setdefault("ai", {})
+    if "enabled" in data:
+        ai["enabled"] = bool(data["enabled"])
+    if "provider" in data:
+        p = data["provider"]
+        if p not in ("none", "local", "cloud"):
+            return web.json_response({"error": "invalid provider"}, status=400)
+        ai["provider"] = p
+    if "confirm_required" in data:
+        ai["confirm_required"] = bool(data["confirm_required"])
+
+    for section in ("local", "cloud"):
+        if isinstance(data.get(section), dict):
+            dst = ai.setdefault(section, {})
+            for k in ("endpoint", "model"):
+                if k in data[section]:
+                    dst[k] = str(data[section][k])[:300]
+            if section == "cloud":
+                # 空字符串表示"不修改"——避免遮蔽后的空值抹掉真实 key
+                if data[section].get("api_key"):
+                    dst["api_key"] = str(data[section]["api_key"]).strip()
+                if data[section].get("clear_key"):
+                    dst["api_key"] = ""
+
+    # 写回配置文件
+    try:
+        agent.CONFIG_FILE.write_text(
+            json.dumps(agent.CONFIG, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    except Exception as e:
+        log("[AI] 配置保存失败:", e)
+
+    log("[AI] 配置已更新，provider =", ai.get("provider"))
+    return web.json_response({"ok": True, "config": _masked_ai_config()})
+
+
+async def ai_plan_handler(request):
+    """自然语言 + 最近一帧 -> 经校验的候选指令（仅本机）。"""
+    if not _is_local(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+
+    ai = agent.CONFIG.get("ai", {})
+    if not ai.get("enabled"):
+        return web.json_response({"error": "AI 未启用"}, status=403)
+
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"error": "bad json"}, status=400)
+
+    instruction = str(data.get("instruction", "")).strip()[:500]
+    screen_b64 = str(data.get("screen", ""))
+    if not instruction:
+        return web.json_response({"error": "指令为空"}, status=400)
+    if not screen_b64:
+        return web.json_response({"error": "没有可用的屏幕画面，请先建立连接"}, status=400)
+    # base64 帧上限约 4MB，防止超大请求
+    if len(screen_b64) > 4_000_000:
+        return web.json_response({"error": "画面数据过大"}, status=413)
+
+    try:
+        from ai.hooks import validate_commands
+        from ai.providers import get_provider
+        provider = get_provider(ai.get("provider", "none"), ai)
+        raw = await provider.plan(screen_b64, instruction)
+        commands, rejected = validate_commands(raw)
+        log(f"[AI] 规划完成：{len(commands)} 条指令，拒绝 {len(rejected)} 条")
+        return web.json_response({
+            "ok": True,
+            "commands": commands,
+            "rejected": rejected,
+            "confirm_required": bool(ai.get("confirm_required", True)),
+        })
+    except Exception as e:
+        msg = str(e)[:300]
+        log("[AI] 规划失败:", msg)
+        return web.json_response({"ok": False, "error": msg}, status=502)
+
+
 async def quit_handler(request):
     """仅本机可关闭服务。"""
     peer = request.remote
@@ -406,6 +514,8 @@ def build_app() -> web.Application:
     app.router.add_get("/controller", controller_handler)
     app.router.add_get("/readme", readme_handler)
     app.router.add_get("/mykey", mykey_handler)
+    app.router.add_route("*", "/ai/config", ai_config_handler)
+    app.router.add_post("/ai/plan", ai_plan_handler)
     app.router.add_post("/quit", quit_handler)
     return app
 

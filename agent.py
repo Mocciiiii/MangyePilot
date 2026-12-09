@@ -108,6 +108,21 @@ def load_config() -> dict:
         "scale": 1.0,
         "capture": "auto",      # auto / dxgi / mss
         "skip_static": True,    # 画面无变化时跳过发送（省 CPU/带宽）
+        # AI 远程控制（v1.1.0）：默认全部关闭，由用户显式开启
+        "ai": {
+            "enabled": False,
+            "provider": "none",      # none / local / cloud
+            "confirm_required": True,
+            "local": {
+                "endpoint": "http://127.0.0.1:11434",
+                "model": "qwen2.5-vl",
+            },
+            "cloud": {
+                "endpoint": "https://api.openai.com",
+                "model": "gpt-4o-mini",
+                "api_key": "",
+            },
+        },
     }
     if CONFIG_FILE.exists():
         try:
@@ -122,7 +137,16 @@ def load_config() -> dict:
             old.setdefault("skip_static", True)
         if "fps" not in old:
             old["fps"] = min(float(old.get("max_fps", 60)), 60)
+        # AI 配置深合并：旧配置里残缺的 ai 段不能把默认结构整个覆盖掉
+        old_ai = old.pop("ai", None)
         default.update(old)
+        if isinstance(old_ai, dict):
+            for section in ("local", "cloud"):
+                if isinstance(old_ai.get(section), dict):
+                    default["ai"][section].update(old_ai[section])
+            for k in ("enabled", "provider", "confirm_required"):
+                if k in old_ai:
+                    default["ai"][k] = old_ai[k]
         CONFIG_FILE.write_text(
             json.dumps(default, ensure_ascii=False, indent=2), encoding="utf-8"
         )

@@ -15,6 +15,7 @@
 | 高帧率 | DXGI 桌面复制，默认 60fps，1–120fps 可调 |
 | 本地记忆 | 设备地址与密钥保存在本机浏览器，可一键清除 |
 | 观看模式 | 只接收画面，不发送任何键鼠指令 |
+| AI 助手（可选） | 自然语言操作，本地/云端模型可切换；默认关闭，指令逐条确认后才执行 |
 
 ## 安装（Windows）
 
@@ -61,11 +62,18 @@ python launcher.py
   "scale": 1.0,
   "capture": "auto",
   "skip_static": false,
-  "draw_cursor": false
+  "draw_cursor": false,
+  "ai": {
+    "enabled": false,
+    "provider": "none",
+    "confirm_required": true,
+    "local": { "endpoint": "http://127.0.0.1:11434", "model": "qwen2.5-vl" },
+    "cloud": { "endpoint": "https://api.openai.com", "model": "gpt-4o-mini", "api_key": "" }
+  }
 }
 ```
 
-端口被占用时会自动顺延到下一个可用端口，控制台显示实际地址。帧率和画质可以在控制端侧栏实时调节，无需重连。
+端口被占用时会自动顺延到下一个可用端口，控制台显示实际地址。帧率和画质可以在控制端侧栏实时调节，无需重连。AI 配置一般通过控制端的「AI 助手」弹层修改，不必手改 JSON；`api_key` 留空表示不修改。
 
 ## 目录结构
 
@@ -77,21 +85,36 @@ MangyePilot/
 ├── installer.py         # 安装程序生成入口
 ├── build.spec           # 主程序 PyInstaller 配置
 ├── installer.spec       # 安装包 PyInstaller 配置
-├── ai/                  # AI 远程控制模块扩展点（见下）
-├── tests/               # 测试
+├── ai/                  # AI 远程控制模块（v1.1.0，见下）
+│   ├── hooks.py         # Provider 协议 + 指令白名单校验
+│   └── providers.py     # 本地 Ollama / 云端 OpenAI 兼容 API
+├── test_crypto.py       # 加密互通测试
+├── test_e2e.py          # 端到端链路测试
+├── test_ai.py           # AI 模块安全测试
 ├── .github/workflows/   # 自动构建
 └── README.md
 ```
 
-## AI 模块扩展点（规划中）
+## AI 助手（v1.1.0）
 
-`ai/` 目录是为后续 AI 远程控制能力预留的扩展点，当前只提供接口约定，不参与现有运行链路：
+控制端工具栏的「AI 助手」可以用一句话描述操作意图，AI 看懂当前画面后给出键鼠指令，**经你逐条确认后**才会下发。
 
-- `ai/hooks.py` 定义 `AICommandProvider` 协议：`plan(screen: bytes, instruction: str) -> list[dict]`，返回经过校验的键鼠指令列表。
-- AI 模块只能输出白名单指令（与 `agent.py` 的 `execute_command` 一致），不得直接访问文件系统或网络。
-- 所有 AI 生成的指令必须经过人工确认开关（默认关闭）后才能下发。
+**两种模型来源，在弹层里切换：**
 
-设计原则是：**AI 只做决策，执行层保持最小权限**，避免把模型输出直接变成系统输入。
+- **本地 Ollama**（默认推荐）：需要本机装 [Ollama](https://ollama.com) 并拉取一个视觉模型，如 `ollama pull qwen2.5-vl`。画面只在本机处理，不出网。默认端点 `http://127.0.0.1:11434`。
+- **云端 API**：任何 OpenAI 兼容接口（OpenAI / 通义 / DeepSeek 等），填入端点、模型名和 API key。⚠️ **此模式会把当前屏幕画面上传到你配置的 API 服务**——这与本项目"无第三方"的初衷相悖，请选择你信任的服务。API key 只保存在控制方本机的 `agent_config.json`，不进加密通道、不发给被控端、不回传前端（页面只显示是否已设置）。
+
+**安全边界（三层）：**
+
+1. AI 只做决策，输出必须是白名单内的键鼠指令（与 `agent.execute_command` 严格一致：鼠标移动/点击/按键/滚动/输入文本）。文件、剪贴板、网络、进程等越权动作一律拦截。
+2. `ai/hooks.py` 的 `validate_commands()` 逐条校验类型、坐标范围、文本长度、指令数量，越权的丢弃并给出原因。
+3. 人工确认闸门默认开启：AI 给出的每条指令都列出来，你勾选确认后才执行；随时可以在设置里关掉这个确认（不建议）。
+
+**重要**：AI 功能默认**整体关闭**，必须在弹层里勾选「启用 AI 助手」并选择模型来源才会生效。AI 路由（`/ai/config`、`/ai/plan`）只监听本机回环地址，局域网其他设备无法借用你的 API key。
+
+实现上，核心链路只认 `AICommandProvider` 这个异步协议（`async def plan(screen_b64, instruction)`），本地和云端是两个实现，配置切换即可扩展第三种模型。
+
+设计原则始终是：**AI 只做决策，执行层保持最小权限**。
 
 ## 发布到 GitHub
 
