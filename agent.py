@@ -36,6 +36,11 @@ except ImportError as e:
     print("请先运行: pip install -r requirements.txt")
     sys.exit(1)
 
+# pyautogui 默认每次调用后 PAUSE=0.1s。这条指令是同步的，如果直接跑在
+# aiohttp 事件循环里，连续键鼠操作会把推屏 send() 和心跳全部堵住 → 画面卡死。
+# 全局关掉；指令本身已改到线程池串行执行，事件循环不再被阻塞。
+pyautogui.PAUSE = 0
+
 
 def local_ips() -> list:
     """列出本机真正可能用于局域网连接的 IPv4 地址。
@@ -498,6 +503,20 @@ def get_capture() -> CaptureManager:
     return _CAPTURE
 
 
+def reset_capture() -> CaptureManager:
+    """重建捕获后端。DXGI 桌面复制在全屏切换/分辨率变化后可能失效，
+    连续抓帧异常时调用本函数重建，避免画面永久冻结。"""
+    global _CAPTURE
+    old = _CAPTURE
+    _CAPTURE = None
+    if old is not None:
+        try:
+            old.stop()
+        except Exception:
+            pass
+    return get_capture()
+
+
 def _cursor_pos() -> tuple:
     """获取光标屏幕坐标和热点偏移。返回 (x, y, hotspot_x, hotspot_y) 或 None。"""
     api = _init_cursor_api()
@@ -629,7 +648,12 @@ def execute_command(cmd: dict) -> None:
         # delta > 0 向上，< 0 向下
         clicks = int(cmd.get("delta", 0))
         if clicks:
-            # 默认 PAUSE=0.1s/格，快速滚动会阻塞事件循环；临时关掉再恢复
+            # 带坐标时先定位指针再滚动，一条指令原子完成：
+            # Windows 滚轮作用于"指针所在窗口"，分两条消息会因乱序/丢失导致滚动失效或变慢。
+            x, y = cmd.get("x"), cmd.get("y")
+            if x is not None and y is not None:
+                pyautogui.moveTo(int(x), int(y), duration=0)
+            # 默认 PAUSE=0.1s/格，快速滚动会阻塞；临时关掉再恢复
             old_pause = pyautogui.PAUSE
             pyautogui.PAUSE = 0
             try:
@@ -649,6 +673,13 @@ def execute_command(cmd: dict) -> None:
 
     else:
         raise ValueError(f"未知指令: {action}")
+
+
+# 键鼠指令专用单线程池：pyautogui 非线程安全，且指令必须严格有序
+# （mouse_down 必须先于 mouse_up、拖动不能乱序）——单 worker 保证 FIFO，
+# 同时把同步的 pyautogui 调用挪出事件循环，推屏 send()/心跳不再被卡住。
+from concurrent.futures import ThreadPoolExecutor
+_cmd_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cmd")
 
 
 # ---------------------------------------------------------------- WebSocket
@@ -671,18 +702,26 @@ async def ws_handler(request: web.Request) -> web.WebSocketResponse:
 
     # ---- 捕获线程：独立线程全力抓帧，绝不阻塞事件循环 ----
     # 帧缓冲只保留最新一帧（远程桌面场景旧帧无意义），避免积压导致延迟累积。
-    frame_box = {"data": None, "seq": 0}
+    frame_box = {"data": None, "seq": 0, "last_ok": time.monotonic()}
     frame_lock = threading.Lock()
     capture_stop = threading.Event()
     quality = int(CONFIG["jpeg_quality"])
     scale = float(CONFIG["scale"])
     skip_static = bool(CONFIG.get("skip_static", False))
 
+    consecutive_errors = 0
+
     def capture_loop():
+        nonlocal consecutive_errors
         while not capture_stop.is_set():
             try:
                 q = int(CONFIG["jpeg_quality"])
                 data = grab_frame(q, scale, skip_static)
+                consecutive_errors = 0
+                # 心跳：只要 grab_frame 正常返回（哪怕是静态帧被过滤为 None），
+                # 就说明捕获线程健康、后端没卡死。这不会被"画面静止"误判。
+                with frame_lock:
+                    frame_box["last_ok"] = time.monotonic()
                 if data is not None:
                     with frame_lock:
                         frame_box["data"] = data
@@ -690,7 +729,16 @@ async def ws_handler(request: web.Request) -> web.WebSocketResponse:
                 else:
                     capture_stop.wait(0.01)
             except Exception as e:
-                print(f"[捕获] 异常: {e}")
+                consecutive_errors += 1
+                print(f"[捕获] 异常({consecutive_errors}): {e}")
+                # 连续失败 → DXGI 后端可能已失效，重建一次（mss/dxcam 重新初始化）
+                if consecutive_errors >= 5:
+                    print("[捕获] 连续失败，重建捕获后端…")
+                    try:
+                        reset_capture()
+                    except Exception as e2:
+                        print(f"[捕获] 重建失败: {e2}")
+                    consecutive_errors = 0
                 capture_stop.wait(0.05)
 
     capture_thread = None
@@ -720,6 +768,22 @@ async def ws_handler(request: web.Request) -> web.WebSocketResponse:
                 with frame_lock:
                     data = frame_box["data"]
                     seq = frame_box["seq"]
+                    last_ok = frame_box["last_ok"]
+
+                # 看门狗：捕获线程意外退出，或超过 10s 没有任何 grab 心跳
+                # （dxcam.grab 卡死/后端失效的典型症状），自动重启线程并重建后端。
+                # last_ok 由捕获线程每次成功循环时更新，静止画面不会被误判。
+                if (not capture_thread.is_alive()) or (now - last_ok > 10.0):
+                    print("[推屏] 捕获停滞，自动重启捕获线程…")
+                    try:
+                        reset_capture()
+                    except Exception as e:
+                        print(f"[推屏] 重建捕获后端失败: {e}")
+                    capture_thread = threading.Thread(target=capture_loop, daemon=True, name="capture")
+                    capture_thread.start()
+                    last_ok = now
+                    with frame_lock:
+                        frame_box["last_ok"] = now
 
                 if data is None:
                     continue
@@ -817,8 +881,15 @@ async def ws_handler(request: web.Request) -> web.WebSocketResponse:
                 await send({"type": "pong", "ts": cmd.get("ts")})
 
             else:
+                # 同步 pyautogui 丢到单线程池执行，事件循环继续推屏/心跳，
+                # 避免连续操作时把画面堵死。wait_for 防止某条指令卡死拖垮连接。
                 try:
-                    execute_command(cmd)
+                    await asyncio.wait_for(
+                        asyncio.get_running_loop().run_in_executor(_cmd_executor, execute_command, cmd),
+                        timeout=10.0,
+                    )
+                except asyncio.TimeoutError:
+                    print(f"[指令] 执行超时，已跳过: {action}")
                 except Exception as e:
                     await send({"type": "error", "message": str(e)})
 

@@ -1016,27 +1016,33 @@ window.addEventListener("mouseup", async (e) => {
   await sendCmd({ action: "mouse_up", button });
 });
 
-// 滚轮归一化：传统鼠标一格约 100px，触控板是连续小像素，按累计量折算，避免轻扫飞出去
+// 滚轮归一化：传统鼠标一格约 100px；触控板是连续小像素，用更小的步长让它跟手。
+// 关键修复：把"移动指针 + 滚动"合并成一条带坐标的 scroll 指令，服务端原子执行，
+// 不再靠两条消息的前后顺序（旧版两条消息在网络抖动时会乱序/漏掉，表现为"滚得很慢"）。
 let wheelAccum = 0;
+let wheelPxPerClick = 100;   // 每次按实际 delta 量级自动判别设备
 screenImg.addEventListener("mouseenter", () => { wheelAccum = 0; });
 screenImg.addEventListener("wheel", (e) => {
   e.preventDefault();               // 观看模式也不让控制端页面跟着滚
   if (!connected || watchMode) return;
   let px = e.deltaY;
-  if (e.deltaMode === 1) px *= 100;        // 按行：1 行 ≈ 100px
+  if (e.deltaMode === 1) px *= 100;        // 按行：1 行 ≈ 100px（Firefox）
   else if (e.deltaMode === 2) px *= 300;   // 按页：1 页 ≈ 3 格
+  if (px === 0) return;
+
+  // 触控板单次 delta 通常 < 30px，鼠标滚轮通常是整 100/120。
+  // 用小步长让触控板也能滚得动；鼠标则维持原手感，不会过快。
+  const perClick = Math.abs(px) < 60 ? 30 : 100;
+  if (perClick !== wheelPxPerClick) { wheelAccum = 0; wheelPxPerClick = perClick; }
   wheelAccum += px;
-  const steps = Math.trunc(wheelAccum / 100);
+  const steps = Math.trunc(wheelAccum / perClick);
   if (steps === 0) return;          // 不足一格，攒着下次
-  wheelAccum -= steps * 100;
-  const clicks = Math.min(5, Math.abs(steps));
+  wheelAccum -= steps * perClick;
+  const clicks = Math.min(6, Math.abs(steps));
   const delta = steps > 0 ? -clicks : clicks;   // 页面向下滚 => 远端 scroll 负值
   const { x, y } = toRemoteCoords(e);
-  (async () => {
-    // Windows 的滚轮作用于"当前指针所在的窗口"，必须先同步位置
-    await sendCmd({ action: "mouse_move", x, y });
-    await sendCmd({ action: "scroll", delta });
-  })();
+  // 一条消息搞定：服务端 scroll 分支会先 moveTo(x,y) 再 scroll，原子执行。
+  sendCmd({ action: "scroll", delta, x, y });
 }, { passive: false });
 
 screenImg.addEventListener("contextmenu", e => e.preventDefault());
