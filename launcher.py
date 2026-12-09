@@ -56,17 +56,8 @@ def alert(title: str, message: str):
 
 
 def local_ips() -> list:
-    try:
-        hostname = socket.gethostname()
-        ips = {
-            info[4][0]
-            for info in socket.getaddrinfo(hostname, None)
-            if info[0] == socket.AF_INET
-            and info[4][0].startswith(("10.", "172.", "192.168."))
-        }
-        return sorted(ips)
-    except Exception:
-        return []
+    """复用 agent 的可靠地址枚举（getaddrinfo 在 Windows 会漏掉真实网卡）。"""
+    return agent.local_ips()
 
 
 def open_app_window(url: str):
@@ -563,12 +554,28 @@ def main():
 
     # 用 app 窗口打开控制台，窗口关闭时自动停止服务
     url = f"http://127.0.0.1:{port}/console"
+    health_url = f"http://127.0.0.1:{port}/health"
     browser = {}
 
-    def launch_app():
+    def wait_then_launch():
+        # 打包版启动慢（dxcam 初始化等），固定延时弹窗常撞上 ERR_CONNECTION_REFUSED。
+        # 轮询 /health 确认服务真正就绪再弹浏览器，最多等 30 秒。
+        import urllib.request
+        deadline = time.time() + 30
+        ready = False
+        while time.time() < deadline:
+            try:
+                with urllib.request.urlopen(health_url, timeout=0.5) as r:
+                    if r.status == 200:
+                        ready = True
+                        break
+            except Exception:
+                time.sleep(0.15)
+        if not ready:
+            log("[警告] 等待服务就绪超时，仍尝试打开控制台")
         browser["proc"] = open_app_window(url)
 
-    threading.Timer(1.2, launch_app).start()
+    threading.Thread(target=wait_then_launch, daemon=True).start()
     threading.Thread(target=watch_app_window, args=(browser,), daemon=True).start()
 
     try:

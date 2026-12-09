@@ -36,6 +36,76 @@ except ImportError as e:
     print("请先运行: pip install -r requirements.txt")
     sys.exit(1)
 
+
+def local_ips() -> list:
+    """列出本机真正可能用于局域网连接的 IPv4 地址。
+
+    socket.getaddrinfo(hostname) 在 Windows 上往往只返回虚拟网卡
+    （VMware/VirtualBox），会漏掉真实 WLAN/以太网地址，导致控制台显示的
+    "本机地址"是错的。这里改用 ipconfig 枚举所有网卡，并排除虚拟/自动地址。
+    """
+    import socket
+    import subprocess
+    import re
+
+    results = []
+    # 1) 从 ipconfig 拿全部网卡的 IPv4（最全，能拿到 getaddrinfo 漏掉的网卡）
+    try:
+        out = subprocess.run(
+            ["ipconfig"], capture_output=True, text=True,
+            encoding="gbk", errors="ignore", timeout=5,
+        ).stdout
+        for ip in re.findall(r"IPv4[^:]*?[.:\s]*(\d+\.\d+\.\d+\.\d+)", out):
+            results.append(ip)
+    except Exception:
+        pass
+    # 2) getaddrinfo 作为补充（某些环境 ipconfig 不可用）
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            if info[0] == socket.AF_INET:
+                results.append(info[4][0])
+    except Exception:
+        pass
+    # 3) UDP 伪连接拿主出口 IP（最准，兜底保证真实网卡一定在内）
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(0.3)
+        try:
+            s.connect(("10.255.255.255", 1))
+            results.append(s.getsockname()[0])
+        finally:
+            s.close()
+    except Exception:
+        pass
+
+    def usable(ip: str) -> bool:
+        if ip.startswith("127.") or ip.startswith("169.254."):
+            return False  # 回环 / APIPA 自动地址
+        if ip.startswith(("10.", "172.", "192.168.")):
+            return True
+        return False  # 只保留私有网段，排除公网/VPN 等不适合直连的地址
+
+    seen, ips = set(), []
+    for ip in results:
+        if ip not in seen and usable(ip):
+            seen.add(ip)
+            ips.append(ip)
+    # 主出口 IP 排前面，方便第一个就是能用的地址
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(0.3)
+        try:
+            s.connect(("10.255.255.255", 1))
+            primary = s.getsockname()[0]
+            if primary in ips:
+                ips.remove(primary)
+                ips.insert(0, primary)
+        finally:
+            s.close()
+    except Exception:
+        pass
+    return ips
+
 # DXGI 抓屏（可选）：GPU 直接读帧缓冲，~1ms/帧，支持 60fps+
 # 失败时自动回退到 mss（GDI，~37ms/帧，上限约 27fps）
 try:
@@ -791,16 +861,7 @@ def build_app() -> web.Application:
 # ---------------------------------------------------------------- 入口
 
 def print_banner():
-    import socket
-    try:
-        hostname = socket.gethostname()
-        ips = sorted({
-            info[4][0]
-            for info in socket.getaddrinfo(hostname, None)
-            if info[0] == socket.AF_INET and info[4][0].startswith(("10.", "172.", "192.168."))
-        })
-    except Exception:
-        ips = []
+    ips = local_ips()
 
     print()
     print("=" * 60)
