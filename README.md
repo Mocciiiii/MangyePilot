@@ -85,7 +85,7 @@ MangyePilot/
 ├── installer.py         # 安装程序生成入口
 ├── build.spec           # 主程序 PyInstaller 配置
 ├── installer.spec       # 安装包 PyInstaller 配置
-├── ai/                  # AI 远程控制模块（v1.1.0，见下）
+├── ai/                  # AI 远程控制模块（v1.1.0-beta，见下）
 │   ├── hooks.py         # Provider 协议 + 指令白名单校验
 │   └── providers.py     # 本地 Ollama / 云端 OpenAI 兼容 API
 ├── test_crypto.py       # 加密互通测试
@@ -95,7 +95,7 @@ MangyePilot/
 └── README.md
 ```
 
-## AI 助手（v1.1.0）
+## AI 助手（v1.1.0-beta，测试版）
 
 控制端工具栏的「AI 助手」可以用一句话描述操作意图，AI 看懂当前画面后给出键鼠指令，**经你逐条确认后**才会下发。
 

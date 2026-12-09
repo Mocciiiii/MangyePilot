@@ -10,7 +10,7 @@ a = Analysis(
         ('README.md', '.'),
     ],
     hiddenimports=[
-        # AI 助手（v1.1.0）
+        # AI 助手（v1.1.0-beta）
         'ai',
         'ai.hooks',
         'ai.providers',
