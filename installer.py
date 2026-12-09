@@ -18,7 +18,7 @@ import winreg
 from pathlib import Path
 
 APP = "MangyePilot"
-VERSION = "1.1.0-beta"
+VERSION = "1.1.1-beta"
 UNINSTALL_KEY = rf"Software\Microsoft\Windows\CurrentVersion\Uninstall\{APP}"
 
 CREATE_NO_WINDOW = 0x08000000

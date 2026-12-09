@@ -178,7 +178,7 @@ def load_config() -> dict:
         "scale": 1.0,
         "capture": "auto",      # auto / dxgi / mss
         "skip_static": True,    # 画面无变化时跳过发送（省 CPU/带宽）
-        # AI 远程控制（v1.1.0-beta）：默认全部关闭，由用户显式开启
+        # AI 远程控制（v1.1.1-beta）：默认全部关闭，由用户显式开启
         "ai": {
             "enabled": False,
             "provider": "none",      # none / local / cloud
