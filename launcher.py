@@ -11,6 +11,7 @@ MangyePilot · 一体版启动器
 两台电脑装同一个 exe 即可：各自运行、互相连接。
 """
 
+import asyncio
 import json
 import os
 import socket
@@ -92,19 +93,85 @@ def open_app_window(url: str):
     return None
 
 
-def watch_app_window(holder: dict):
-    """浏览器窗口关闭后自动停止服务，避免关了页面进程还留在后台。"""
-    deadline = time.time() + 20
-    while "proc" not in holder and time.time() < deadline:
-        time.sleep(0.2)
-    proc = holder.get("proc")
+def watch_app_window_blocking(proc):
+    """降级路径：阻塞等待浏览器进程退出（原生窗口不可用时）。"""
     if proc is None:
         log("[提示] 无法监控浏览器窗口，请点击控制台页面上的「退出程序」按钮")
+        # 拿不到进程句柄时永久阻塞，靠 /quit 结束进程
+        threading.Event().wait()
         return
     while proc.poll() is None:
         time.sleep(0.8)
-    log("[提示] 控制台窗口已关闭，服务停止")
-    os._exit(0)
+    log("[提示] 浏览器窗口已关闭，服务停止")
+
+
+def run_server_thread(app, port: int, state: dict):
+    """在独立线程的事件循环里跑 aiohttp 服务，把主线程让给 GUI。"""
+    loop = asyncio.new_event_loop()
+    state["loop"] = loop
+    asyncio.set_event_loop(loop)
+    try:
+        runner = web.AppRunner(app)
+        loop.run_until_complete(runner.setup())
+        site = web.TCPSite(runner, host="0.0.0.0", port=port)
+        loop.run_until_complete(site.start())
+        state["ready"].set()
+        log(f"[服务] 已监听 0.0.0.0:{port}")
+        loop.run_forever()
+    except Exception as e:
+        state["error"] = str(e)
+        log("[错误] 服务线程异常:", e)
+        state["ready"].set()   # 唤醒等待方，让它去读 error
+    finally:
+        try:
+            loop.run_until_complete(runner.cleanup())
+        except Exception:
+            pass
+        loop.close()
+
+
+def wait_service_ready(health_url: str, state: dict, timeout: float = 30.0):
+    """轮询 /health，确认服务真正可访问后才显示窗口，杜绝 ERR_CONNECTION_REFUSED。"""
+    import urllib.request
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if state.get("error"):
+            return False, state["error"]
+        try:
+            with urllib.request.urlopen(health_url, timeout=0.5) as r:
+                if r.status == 200:
+                    return True, None
+        except Exception:
+            pass
+        time.sleep(0.12)
+    return False, f"等待服务就绪超时（{timeout:.0f} 秒）"
+
+
+_NAV = {"window": None, "loop": None}   # 供 /quit 关闭窗口与停止服务
+
+
+def open_native_window(url: str) -> bool:
+    """用 pywebview + WebView2 打开原生软件窗口（非浏览器）。阻塞直到窗口关闭。
+
+    返回 True 表示窗口正常打开并关闭；抛异常表示后端不可用，调用方需降级。
+    """
+    import webview
+
+    log("[窗口] 使用原生窗口（WebView2）")
+    window = webview.create_window(
+        "MangyePilot",
+        url,
+        width=1180,
+        height=820,
+        min_size=(900, 620),
+        background_color="#F4F7FB",
+        text_select=False,
+        confirm_close=False,
+    )
+    _NAV["window"] = window
+    # start() 阻塞主线程跑 GUI 消息循环，所有窗口关闭后返回
+    webview.start()
+    return True
 
 
 # ------------------------------------------------------------------ 控制台页面
@@ -486,14 +553,24 @@ async def ai_plan_handler(request):
 
 
 async def quit_handler(request):
-    """仅本机可关闭服务。"""
+    """仅本机可关闭服务与窗口。"""
     peer = request.remote
     if peer not in ("127.0.0.1", "::1"):
         return web.json_response({"error": "forbidden"}, status=403)
-    # 延迟退出，先让响应发出去
+
     def _exit():
+        # 先关原生窗口（pywebview 的 destroy 可从任意线程调用），
+        # 主线程 start() 会返回，走正常收尾；再兜底退出进程。
+        win = _NAV.get("window")
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+        time.sleep(0.2)
         os._exit(0)
-    threading.Timer(0.3, _exit).start()
+
+    threading.Timer(0.25, _exit).start()
     return web.json_response({"ok": True})
 
 
@@ -552,37 +629,37 @@ def main():
     # 但真正敏感的控制通道在 /ws，有密钥认证。
     app = build_app()
 
-    # 用 app 窗口打开控制台，窗口关闭时自动停止服务
     url = f"http://127.0.0.1:{port}/console"
     health_url = f"http://127.0.0.1:{port}/health"
-    browser = {}
 
-    def wait_then_launch():
-        # 打包版启动慢（dxcam 初始化等），固定延时弹窗常撞上 ERR_CONNECTION_REFUSED。
-        # 轮询 /health 确认服务真正就绪再弹浏览器，最多等 30 秒。
-        import urllib.request
-        deadline = time.time() + 30
-        ready = False
-        while time.time() < deadline:
-            try:
-                with urllib.request.urlopen(health_url, timeout=0.5) as r:
-                    if r.status == 200:
-                        ready = True
-                        break
-            except Exception:
-                time.sleep(0.15)
-        if not ready:
-            log("[警告] 等待服务就绪超时，仍尝试打开控制台")
-        browser["proc"] = open_app_window(url)
+    # aiohttp 服务放后台线程，主线程留给 GUI 消息循环（pywebview 要求主线程）。
+    state = {"ready": threading.Event(), "error": None, "loop": None}
+    threading.Thread(target=run_server_thread, args=(app, port, state), daemon=True).start()
+    _NAV["loop"] = state  # 供 /quit 取用（当前 /quit 用 os._exit 兜底）
 
-    threading.Thread(target=wait_then_launch, daemon=True).start()
-    threading.Thread(target=watch_app_window, args=(browser,), daemon=True).start()
+    # 关键：服务真正就绪后才显示窗口，杜绝 ERR_CONNECTION_REFUSED。
+    ok, err = wait_service_ready(health_url, state, timeout=30)
+    if not ok:
+        log("[错误] 服务未能就绪:", err)
+        alert("MangyePilot · 启动失败", f"本地服务未能启动：\n{err}\n\n详情见同目录的 运行日志.txt")
+        return
 
+    # 主线程打开原生软件窗口（阻塞直到窗口关闭）。
     try:
-        web.run_app(app, host="0.0.0.0", port=port, print=None)
+        open_native_window(url)
+        log("[提示] 控制台窗口已关闭，服务停止")
     except Exception as e:
-        log(f"[错误] 端口 {port} 启动失败: {e}")
-        alert("MangyePilot · 启动失败", f"服务启动失败：\n{e}\n\n详情见同目录的 运行日志.txt")
+        # 降级：WebView2 不可用时退回浏览器 --app 模式，保证功能可用。
+        detail = f"{type(e).__name__}: {e}"
+        log("[警告] 原生窗口不可用，回退浏览器模式:", detail)
+        try:
+            proc = open_app_window(url)
+            watch_app_window_blocking(proc)
+        except Exception as e2:
+            log("[错误] 浏览器模式也失败:", e2)
+            alert("MangyePilot · 窗口错误", f"无法显示界面：\n{e2}\n\n请在浏览器打开：{url}")
+
+    os._exit(0)
 
 
 def print_banner(port):

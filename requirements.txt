@@ -6,3 +6,5 @@ cryptography>=41.0.0
 dxcam>=0.3.0
 numpy>=1.24.0
 opencv-python-headless>=4.8.0
+pywebview>=4.6.0
+pythonnet>=3.0.0; sys_platform == "win32"
